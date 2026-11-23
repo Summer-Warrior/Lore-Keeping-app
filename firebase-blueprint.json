@@ -1,0 +1,317 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Writer profile including Google authentication identity, linked Discord account details, and preferred AI model.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase Google UID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Writer display name."
+        },
+        "email": {
+          "type": "string",
+          "description": "Writer email address."
+        },
+        "discordConnected": {
+          "type": "boolean",
+          "description": "Whether a Discord account has been linked to this Google account."
+        },
+        "discordHandle": {
+          "type": "string",
+          "description": "Linked Discord username or handle."
+        },
+        "discordUserId": {
+          "type": "string",
+          "description": "Linked Discord snowflake ID."
+        },
+        "discordGuildName": {
+          "type": "string",
+          "description": "Linked Discord server / writers guild name."
+        },
+        "discordWebhookUrl": {
+          "type": "string",
+          "description": "Optional Discord webhook URL for publishing lore updates."
+        },
+        "preferredModel": {
+          "type": "string",
+          "enum": ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-argon"],
+          "description": "Default Gemini AI model for lore synthesis and consistency checks."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "email",
+        "discordConnected",
+        "discordHandle",
+        "discordUserId",
+        "discordGuildName",
+        "discordWebhookUrl",
+        "preferredModel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LoreNode": {
+      "title": "LoreNode",
+      "description": "Interactive node on the world-building graph representing a Character, Location, Timeline Event, Faction, or Artifact.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID."
+        },
+        "worldName": {
+          "type": "string",
+          "description": "Name of the lore universe this node belongs to."
+        },
+        "nodeType": {
+          "type": "string",
+          "enum": [
+            "CHARACTER",
+            "LOCATION",
+            "TIMELINE_EVENT",
+            "FACTION",
+            "ARTIFACT",
+            "UNIVERSAL_LAW",
+            "SPECIES",
+            "CULTURE",
+            "MAGIC_SYSTEM",
+            "MYTH_RELIGION",
+            "ECOSYSTEM",
+            "ECONOMY_RESOURCE"
+          ],
+          "description": "Category of the world-building node, spanning Characters, Locations, Timeline Events, Factions, Artifacts, Universal Laws, Species & Biology, Cultures, Magic & Tech Systems, Myths & Religions, Ecosystems, and Economy & Resources."
+        },
+        "title": {
+          "type": "string",
+          "description": "Primary name or title of the character, location, timeline event, or universal law."
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Role, epithet, region, era, or scientific domain subtitle."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Detailed lore biography, geography, event description, or universal scientific theory."
+        },
+        "eraTag": {
+          "type": "string",
+          "description": "Chronological marker, cosmic epoch, or timeline date (e.g. '402 AE - First Sundering' or 'Universal Constant')."
+        },
+        "traits": {
+          "type": "string",
+          "description": "Canon traits, motives, scientific constants, equations, or universal laws used for consistency verification."
+        },
+        "status": {
+          "type": "string",
+          "description": "Canon status (e.g., Canon, Active, Destroyed, Draft, Universal Axiom)."
+        },
+        "canvasX": {
+          "type": "integer",
+          "description": "Horizontal coordinate on the interactive node canvas."
+        },
+        "canvasY": {
+          "type": "integer",
+          "description": "Vertical coordinate on the interactive node canvas."
+        },
+        "colorHex": {
+          "type": "string",
+          "description": "Hex accent color for the node badge."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "worldName",
+        "nodeType",
+        "title",
+        "subtitle",
+        "summary",
+        "eraTag",
+        "traits",
+        "status",
+        "canvasX",
+        "canvasY",
+        "colorHex",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LoreLink": {
+      "title": "LoreLink",
+      "description": "Connection edge linking two LoreNodes across characters, timelines, locations, and universal scientific laws.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID."
+        },
+        "worldName": {
+          "type": "string",
+          "description": "Name of the lore universe."
+        },
+        "sourceNodeId": {
+          "type": "string",
+          "description": "Document ID of the origin LoreNode."
+        },
+        "targetNodeId": {
+          "type": "string",
+          "description": "Document ID of the destination LoreNode."
+        },
+        "relationLabel": {
+          "type": "string",
+          "description": "Short label on the graph edge (e.g., 'Betrayed at', 'Ruler of', 'Triggered', 'Governed by')."
+        },
+        "relationType": {
+          "type": "string",
+          "enum": [
+            "ALLIANCE",
+            "CONFLICT",
+            "CAUSAL_TIMELINE",
+            "GEOGRAPHIC",
+            "KINSHIP",
+            "LORE_BINDING",
+            "COSMIC_LAW",
+            "ECOLOGICAL",
+            "CULTURAL_TRADITION",
+            "ECONOMIC_TRADE",
+            "MAGIC_TECH_SOURCE"
+          ],
+          "description": "Semantic category of the connection."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Narrative details and timeline constraints for this connection."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "worldName",
+        "sourceNodeId",
+        "targetNodeId",
+        "relationLabel",
+        "relationType",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ConsistencyAudit": {
+      "title": "ConsistencyAudit",
+      "description": "AI-generated character consistency and timeline continuity audit report.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID."
+        },
+        "worldName": {
+          "type": "string",
+          "description": "Name of the lore universe."
+        },
+        "auditTitle": {
+          "type": "string",
+          "description": "Title of the consistency check or lore generation run."
+        },
+        "modelUsed": {
+          "type": "string",
+          "description": "Identifier of the Gemini model used."
+        },
+        "consistencyScore": {
+          "type": "integer",
+          "description": "Continuity score from 0 to 100."
+        },
+        "verdict": {
+          "type": "string",
+          "description": "Summary verdict (e.g., 'Canon Consistent', 'Timeline Paradox')."
+        },
+        "analysisReport": {
+          "type": "string",
+          "description": "Full structured report detailing character, timeline, and location alignment."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "worldName",
+        "auditTitle",
+        "modelUsed",
+        "consistencyScore",
+        "verdict",
+        "analysisReport",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Per-user writer profile and Google + Discord account connection state."
+    },
+    "/users/{userId}/nodes/{nodeId}": {
+      "schema": {
+        "$ref": "#/entities/LoreNode"
+      },
+      "description": "Interactive lore nodes (Characters, Locations, Timeline Events, Factions, Artifacts) owned by the user."
+    },
+    "/users/{userId}/links/{linkId}": {
+      "schema": {
+        "$ref": "#/entities/LoreLink"
+      },
+      "description": "Directed relationship edges connecting LoreNodes across characters, timelines, and locations."
+    },
+    "/users/{userId}/audits/{auditId}": {
+      "schema": {
+        "$ref": "#/entities/ConsistencyAudit"
+      },
+      "description": "Saved multi-model AI character consistency and plot-continuity audit logs."
+    }
+  }
+}

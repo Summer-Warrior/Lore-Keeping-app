@@ -1,0 +1,6 @@
+{
+  "name": "LoreWeaver",
+  "description": "AI-powered world-building and character consistency studio with an interactive node-based lore graph, multi-model AI assistant, and Google + Discord account linking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

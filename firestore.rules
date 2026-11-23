@@ -1,0 +1,225 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // 1. UserProfile Validation Blueprint
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'displayName', 'email', 'discordConnected',
+               'discordHandle', 'discordUserId', 'discordGuildName',
+               'discordWebhookUrl', 'preferredModel', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'displayName', 'email', 'discordConnected',
+               'discordHandle', 'discordUserId', 'discordGuildName',
+               'discordWebhookUrl', 'preferredModel', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.email is string && data.email.size() <= 150 &&
+             data.discordConnected is bool &&
+             data.discordHandle is string && data.discordHandle.size() <= 80 &&
+             data.discordUserId is string && data.discordUserId.size() <= 64 &&
+             data.discordGuildName is string && data.discordGuildName.size() <= 100 &&
+             data.discordWebhookUrl is string && data.discordWebhookUrl.size() <= 500 &&
+             data.preferredModel is string &&
+             data.preferredModel in ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-argon'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 2. LoreNode Validation Blueprint
+    function isValidLoreNode(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'worldName', 'nodeType', 'title', 'subtitle',
+               'summary', 'eraTag', 'traits', 'status',
+               'canvasX', 'canvasY', 'colorHex', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'worldName', 'nodeType', 'title', 'subtitle',
+               'summary', 'eraTag', 'traits', 'status',
+               'canvasX', 'canvasY', 'colorHex', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.worldName is string && data.worldName.size() >= 1 && data.worldName.size() <= 80 &&
+             data.nodeType is string &&
+             data.nodeType in ['CHARACTER', 'LOCATION', 'TIMELINE_EVENT', 'FACTION', 'ARTIFACT', 'UNIVERSAL_LAW', 'SPECIES', 'CULTURE', 'MAGIC_SYSTEM', 'MYTH_RELIGION', 'ECOSYSTEM', 'ECONOMY_RESOURCE'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.subtitle is string && data.subtitle.size() <= 140 &&
+             data.summary is string && data.summary.size() <= 2000 &&
+             data.eraTag is string && data.eraTag.size() <= 60 &&
+             data.traits is string && data.traits.size() <= 600 &&
+             data.status is string && data.status.size() >= 1 && data.status.size() <= 60 &&
+             data.canvasX is int && data.canvasX >= -10000 && data.canvasX <= 10000 &&
+             data.canvasY is int && data.canvasY >= -10000 && data.canvasY <= 10000 &&
+             data.colorHex is string && data.colorHex.size() >= 4 && data.colorHex.size() <= 16 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 3. LoreLink Validation Blueprint
+    function isValidLoreLink(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'worldName', 'sourceNodeId', 'targetNodeId',
+               'relationLabel', 'relationType', 'notes', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'worldName', 'sourceNodeId', 'targetNodeId',
+               'relationLabel', 'relationType', 'notes', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.worldName is string && data.worldName.size() >= 1 && data.worldName.size() <= 80 &&
+             isValidId(data.sourceNodeId) &&
+             isValidId(data.targetNodeId) &&
+             data.sourceNodeId != data.targetNodeId &&
+             data.relationLabel is string && data.relationLabel.size() >= 1 && data.relationLabel.size() <= 80 &&
+             data.relationType is string &&
+             data.relationType in ['ALLIANCE', 'CONFLICT', 'CAUSAL_TIMELINE', 'GEOGRAPHIC', 'KINSHIP', 'LORE_BINDING', 'COSMIC_LAW', 'ECOLOGICAL', 'CULTURAL_TRADITION', 'ECONOMIC_TRADE', 'MAGIC_TECH_SOURCE'] &&
+             data.notes is string && data.notes.size() <= 600 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 4. ConsistencyAudit Validation Blueprint
+    function isValidConsistencyAudit(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'worldName', 'auditTitle', 'modelUsed',
+               'consistencyScore', 'verdict', 'analysisReport', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'worldName', 'auditTitle', 'modelUsed',
+               'consistencyScore', 'verdict', 'analysisReport', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.worldName is string && data.worldName.size() >= 1 && data.worldName.size() <= 80 &&
+             data.auditTitle is string && data.auditTitle.size() >= 1 && data.auditTitle.size() <= 120 &&
+             data.modelUsed is string && data.modelUsed.size() >= 1 && data.modelUsed.size() <= 60 &&
+             data.consistencyScore is int && data.consistencyScore >= 0 && data.consistencyScore <= 100 &&
+             data.verdict is string && data.verdict.size() >= 1 && data.verdict.size() <= 80 &&
+             data.analysisReport is string && data.analysisReport.size() >= 1 && data.analysisReport.size() <= 5000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // User Profile Collection
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'email', 'discordConnected',
+                         'discordHandle', 'discordUserId', 'discordGuildName',
+                         'discordWebhookUrl', 'preferredModel', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Subcollection: Lore Nodes
+      match /nodes/{nodeId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(nodeId) && existing().userId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(nodeId) &&
+                         isValidLoreNode(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(nodeId) &&
+                         isValidLoreNode(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'worldName', 'nodeType', 'title', 'subtitle',
+                           'summary', 'eraTag', 'traits', 'status',
+                           'canvasX', 'canvasY', 'colorHex', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(nodeId) && existing().userId == request.auth.uid;
+      }
+
+      // Subcollection: Lore Links
+      match /links/{linkId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(linkId) && existing().userId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(linkId) &&
+                         isValidLoreLink(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(linkId) &&
+                         isValidLoreLink(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'worldName', 'sourceNodeId', 'targetNodeId',
+                           'relationLabel', 'relationType', 'notes', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(linkId) && existing().userId == request.auth.uid;
+      }
+
+      // Subcollection: AI Consistency Audits
+      match /audits/{auditId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(auditId) && existing().userId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(auditId) &&
+                         isValidConsistencyAudit(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(auditId) &&
+                         isValidConsistencyAudit(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'worldName', 'auditTitle', 'modelUsed',
+                           'consistencyScore', 'verdict', 'analysisReport', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(auditId) && existing().userId == request.auth.uid;
+      }
+    }
+  }
+}
