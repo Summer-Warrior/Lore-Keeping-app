@@ -20,10 +20,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Publish
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
@@ -31,6 +35,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -49,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.auth.DiscordOAuthCallbackResult
 import com.example.auth.clearCachedDiscordLink
 import com.example.auth.launchDiscordOAuthBrowser
 import com.example.auth.saveCachedDiscordLink
@@ -62,6 +68,7 @@ import com.example.ui.theme.DeepTwilightSurface
 import com.example.ui.theme.DiscordBlurple
 import com.example.ui.theme.ElevatedCodexCard
 import com.example.ui.theme.GlassBorderSubtle
+import com.example.ui.theme.MeridianCyan
 import com.example.ui.theme.MutedStarlight
 import com.example.ui.theme.ObsidianNight
 import com.example.ui.theme.ParchmentWhite
@@ -73,6 +80,10 @@ fun AccountIdentityScreen(
     googleDisplayName: String,
     nodes: List<LoreNode>,
     links: List<LoreLink>,
+    isOfflineMode: Boolean = false,
+    discordOAuthStatus: DiscordOAuthCallbackResult? = null,
+    onDismissDiscordOAuthStatus: () -> Unit = {},
+    onOpenPublishWorldBible: () -> Unit = {},
     onBindDiscord: (handle: String, userId: String, guildName: String, webhookUrl: String) -> Unit,
     onUnlinkDiscord: () -> Unit,
     onShareToDiscordWebhook: (String) -> Unit,
@@ -134,13 +145,13 @@ fun AccountIdentityScreen(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(AstrolabeGold.copy(alpha = 0.2f)),
+                                    .background((if (isOfflineMode) MeridianCyan else AstrolabeGold).copy(alpha = 0.2f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.VerifiedUser,
+                                    imageVector = if (isOfflineMode) Icons.Default.CloudOff else Icons.Default.VerifiedUser,
                                     contentDescription = null,
-                                    tint = AstrolabeGold
+                                    tint = if (isOfflineMode) MeridianCyan else AstrolabeGold
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
@@ -152,7 +163,9 @@ fun AccountIdentityScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = googleEmail.ifBlank { userProfile?.email ?: "Authenticated via Google" },
+                                    text = googleEmail.ifBlank {
+                                        userProfile?.email ?: if (isOfflineMode) "Local Draft Mode (No Cloud Sync)" else "Authenticated via Google"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MutedStarlight
                                 )
@@ -160,14 +173,14 @@ fun AccountIdentityScreen(
                         }
 
                         Surface(
-                            color = ConcordatEmerald.copy(alpha = 0.16f),
+                            color = (if (isOfflineMode) MeridianCyan else ConcordatEmerald).copy(alpha = 0.16f),
                             shape = RoundedCornerShape(50),
-                            border = BorderStroke(1.dp, ConcordatEmerald)
+                            border = BorderStroke(1.dp, if (isOfflineMode) MeridianCyan else ConcordatEmerald)
                         ) {
                             Text(
-                                text = "GOOGLE VERIFIED",
+                                text = if (isOfflineMode) "OFFLINE DRAFT" else "GOOGLE VERIFIED",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = ConcordatEmerald,
+                                color = if (isOfflineMode) MeridianCyan else ConcordatEmerald,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
@@ -178,15 +191,88 @@ fun AccountIdentityScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("sign_out_button"),
-                        border = BorderStroke(1.dp, CrimsonRift.copy(alpha = 0.6f))
+                        border = BorderStroke(1.dp, (if (isOfflineMode) AstrolabeGold else CrimsonRift).copy(alpha = 0.65f))
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = "Sign Out",
-                            tint = CrimsonRift
+                            contentDescription = if (isOfflineMode) "Return to Sign In" else "Sign Out",
+                            tint = if (isOfflineMode) AstrolabeGold else CrimsonRift
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sign Out of Session", color = CrimsonRift)
+                        Text(
+                            text = if (isOfflineMode) "Exit Offline Mode & Sign In with Google" else "Sign Out of Session",
+                            color = if (isOfflineMode) AstrolabeGold else CrimsonRift
+                        )
+                    }
+                }
+            }
+        }
+
+        // Admin Wiki & Gemini Notebook Publishing Card
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = DeepTwilightSurface),
+                border = BorderStroke(1.2.dp, AstrolabeGold.copy(alpha = 0.6f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AstrolabeGold.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Publish,
+                                contentDescription = null,
+                                tint = AstrolabeGold
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Admin World-Bible Publishing",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = ParchmentWhite,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "User Wiki Viewer (Nexus Master Hub) & Gemini Notebook exports",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MutedStarlight
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Export ${nodes.size} lore nodes and ${links.size} links into read-only world_bible.json or structured MPV_01_LORE_AND_WIKI.md with 1-tap Copy and Save File — works online or offline.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedStarlight
+                    )
+
+                    Button(
+                        onClick = onOpenPublishWorldBible,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AstrolabeGold,
+                            contentColor = ObsidianNight
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("account_publish_world_bible_button")
+                    ) {
+                        Icon(Icons.Default.Publish, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Publish World-Bible (JSON / Notebook .md)",
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -352,7 +438,7 @@ fun AccountIdentityScreen(
                         }
                     }
 
-                    // Optional Browser OAuth2 Flow Launcher
+                    // Optional Browser OAuth2 Authorization Code + PKCE Flow Launcher
                     Surface(
                         color = ElevatedCodexCard,
                         shape = RoundedCornerShape(14.dp),
@@ -364,25 +450,83 @@ fun AccountIdentityScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Discord OAuth2 Browser Authorization",
+                                text = "Discord OAuth2 PKCE Browser Authorization",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = ParchmentWhite
+                                color = ParchmentWhite,
+                                fontWeight = FontWeight.Bold
                             )
+                            Text(
+                                text = "Uses OAuth2 Authorization Code + PKCE (SHA-256 S256 challenge & CSRF state nonce) returning to loreweaver://discord-auth.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedStarlight
+                            )
+
+                            if (discordOAuthStatus != null) {
+                                val isSuccess = discordOAuthStatus is DiscordOAuthCallbackResult.CodeVerifiedAwaitingTokenExchange
+                                val bannerColor = if (isSuccess) ConcordatEmerald else CrimsonRift
+                                val statusText = when (discordOAuthStatus) {
+                                    is DiscordOAuthCallbackResult.CodeVerifiedAwaitingTokenExchange -> discordOAuthStatus.message
+                                    is DiscordOAuthCallbackResult.Failed -> discordOAuthStatus.reason
+                                }
+                                Surface(
+                                    color = bannerColor.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.7f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("discord_oauth_pkce_status_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isSuccess) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
+                                            contentDescription = null,
+                                            tint = bannerColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = statusText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ParchmentWhite,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = onDismissDiscordOAuthStatus,
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Dismiss OAuth Status",
+                                                tint = MutedStarlight,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             OutlinedTextField(
                                 value = customDiscordClientId,
                                 onValueChange = { customDiscordClientId = it },
-                                label = { Text("Optional Discord OAuth2 Client ID") },
-                                placeholder = { Text("Enter Discord Application Client ID for browser OAuth") },
+                                label = { Text("Discord OAuth2 Client ID") },
+                                placeholder = { Text("Enter Discord Application Client ID for PKCE OAuth") },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("discord_oauth_client_id_input")
                             )
                             OutlinedButton(
                                 onClick = { launchDiscordOAuthBrowser(context, customDiscordClientId) },
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("discord_oauth_pkce_launch_button")
                             ) {
                                 Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Authorize via Discord Browser OAuth2")
+                                Text("Authorize via Discord OAuth2 (PKCE)")
                             }
                         }
                     }

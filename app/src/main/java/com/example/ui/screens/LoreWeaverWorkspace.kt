@@ -80,6 +80,7 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
+import com.example.auth.DiscordOAuthCallbackResult
 import com.example.auth.signOut
 import com.example.data.ai.BrainstormPromptMode
 import com.example.data.ai.LoreAiService
@@ -87,7 +88,6 @@ import com.example.data.model.ConsistencyAudit
 import com.example.data.model.LoreLink
 import com.example.data.model.LoreNode
 import com.example.data.model.NodeCategory
-import com.example.data.repository.FirestoreInitializer
 import com.example.data.repository.LoreRepository
 import com.example.ui.components.AiChatBottomSheet
 import com.example.ui.components.BrainstormPromptDialog
@@ -97,9 +97,11 @@ import com.example.ui.components.ExternalSourceImportDialog
 import com.example.ui.components.LoreNetworkGraphVisualizer
 import com.example.ui.components.NewStoryDialog
 import com.example.ui.components.NodeEditorDialog
+import com.example.ui.components.PublishWorldBibleDialog
 import com.example.ui.components.SavedExternalLinksSidebarPanel
 import com.example.ui.components.SourceWebViewImporterDialog
 import com.example.ui.components.extractSavedExternalLinks
+import com.example.ui.components.isNetworkAvailable
 import com.example.ui.theme.MeridianCyan
 import androidx.compose.material.icons.filled.DeleteOutline
 import com.example.ui.theme.CrimsonRift
@@ -135,17 +137,22 @@ fun LoreWeaverWorkspace(
     currentUserId: String,
     userDisplayName: String,
     userEmail: String,
-    initialOpenDiscordHub: Boolean = false
+    initialOpenDiscordHub: Boolean = false,
+    isOfflineMode: Boolean = false,
+    discordCallbackResult: DiscordOAuthCallbackResult? = null,
+    onConsumeDiscordCallbackResult: () -> Unit = {},
+    onExitOfflineMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
 
     val viewModel: LoreWeaverViewModel = viewModel(
-        key = currentUserId,
+        key = "${currentUserId}_offline_${isOfflineMode}",
         factory = LoreWeaverViewModel.provideFactory(
             repository = LoreRepository(
-                FirestoreInitializer.getInstance(context)
+                context = context,
+                offlineMode = isOfflineMode
             ),
             aiService = LoreAiService(),
             currentUserId = currentUserId,
@@ -210,8 +217,8 @@ fun LoreWeaverWorkspace(
         editor.apply()
     }
 
-    LaunchedEffect(initialOpenDiscordHub) {
-        if (initialOpenDiscordHub) {
+    LaunchedEffect(initialOpenDiscordHub, discordCallbackResult) {
+        if (initialOpenDiscordHub || discordCallbackResult != null) {
             currentDestination = WorkspaceDestination.ACCOUNT_HUB
         }
     }
@@ -259,8 +266,11 @@ fun LoreWeaverWorkspace(
     var showAiChatSheet by remember { mutableStateOf(false) }
     var showExternalSourceDialog by remember { mutableStateOf(false) }
     var showBrainstormPromptDialog by remember { mutableStateOf(false) }
+    var showPublishWorldBibleDialog by remember { mutableStateOf(false) }
     var showLinksSidebar by remember { mutableStateOf(false) }
-    var useD3GraphView by remember { mutableStateOf(true) }
+    var useD3GraphView by remember(isOfflineMode) {
+        mutableStateOf(!isOfflineMode && isNetworkAvailable(context))
+    }
     var activeWebViewLink by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editingNode by remember { mutableStateOf<LoreNode?>(null) }
     var pendingLinkPair by remember { mutableStateOf<Pair<LoreNode, LoreNode>?>(null) }
@@ -290,6 +300,7 @@ fun LoreWeaverWorkspace(
                     linkCount = worldLinks.size,
                     savedExternalLinkCount = savedExternalLinks.size,
                     isLinksSidebarOpen = showLinksSidebar,
+                    isOfflineMode = isOfflineMode,
                     selectedModelTitle = selectedModel.displayTitle,
                     discordHandle = if (userProfile?.discordConnected == true) userProfile.discordHandle else null,
                     onSelectWorld = { viewModel.selectWorld(it) },
@@ -590,6 +601,9 @@ fun LoreWeaverWorkspace(
                                                 },
                                                 onUpdateNodeColor = { node, hex ->
                                                     viewModel.updateNodeColor(node, hex)
+                                                },
+                                                onSwitchToCanvasEditor = {
+                                                    useD3GraphView = false
                                                 }
                                             )
                                         } else {
@@ -764,7 +778,8 @@ fun LoreWeaverWorkspace(
                                     onOpenUrlInWebView = { title, url ->
                                         activeWebViewLink = title to url
                                     },
-                                    onOpenLinksSidebar = { showLinksSidebar = true }
+                                    onOpenLinksSidebar = { showLinksSidebar = true },
+                                    onOpenPublishWorldBible = { showPublishWorldBibleDialog = true }
                                 )
                             }
 
@@ -922,6 +937,10 @@ fun LoreWeaverWorkspace(
                                     googleDisplayName = userDisplayName,
                                     nodes = worldNodes,
                                     links = worldLinks,
+                                    isOfflineMode = isOfflineMode,
+                                    discordOAuthStatus = discordCallbackResult,
+                                    onDismissDiscordOAuthStatus = onConsumeDiscordCallbackResult,
+                                    onOpenPublishWorldBible = { showPublishWorldBibleDialog = true },
                                     onBindDiscord = { handle, id, guild, webhook ->
                                         viewModel.bindDiscordAccount(handle, id, guild, webhook)
                                     },
@@ -932,10 +951,14 @@ fun LoreWeaverWorkspace(
                                         viewModel.shareWorldDigestToDiscordWebhook(url, worldNodes, worldLinks)
                                     },
                                     onSignOut = {
-                                        signOut(
-                                            credentialManager = credentialManager,
-                                            scope = scope
-                                        )
+                                        if (isOfflineMode) {
+                                            onExitOfflineMode()
+                                        } else {
+                                            signOut(
+                                                credentialManager = credentialManager,
+                                                scope = scope
+                                            )
+                                        }
                                     }
                                 )
                             }
@@ -1360,6 +1383,15 @@ fun LoreWeaverWorkspace(
             }
         )
     }
+
+    if (showPublishWorldBibleDialog) {
+        PublishWorldBibleDialog(
+            worldName = selectedWorld,
+            nodes = worldNodes,
+            links = worldLinks,
+            onDismiss = { showPublishWorldBibleDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -1370,6 +1402,7 @@ private fun WorkspaceTopHeader(
     linkCount: Int,
     savedExternalLinkCount: Int,
     isLinksSidebarOpen: Boolean,
+    isOfflineMode: Boolean,
     selectedModelTitle: String,
     discordHandle: String?,
     onSelectWorld: (String) -> Unit,
@@ -1403,9 +1436,12 @@ private fun WorkspaceTopHeader(
                         color = ParchmentWhite
                     )
                     Text(
-                        text = "$selectedWorld • $nodeCount Nodes • $linkCount Threads",
+                        text = buildString {
+                            append("$selectedWorld • $nodeCount Nodes • $linkCount Threads")
+                            if (isOfflineMode) append(" • Offline Draft")
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = AstrolabeGold
+                        color = if (isOfflineMode) MeridianCyan else AstrolabeGold
                     )
                 }
 

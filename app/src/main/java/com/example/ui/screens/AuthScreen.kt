@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Link
@@ -79,7 +80,8 @@ import com.example.ui.theme.ParchmentWhite
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: (openDiscordLinkModal: Boolean) -> Unit
+    onAuthSuccess: (openDiscordLinkModal: Boolean) -> Unit,
+    onContinueOfflineDraft: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -373,6 +375,45 @@ fun AuthScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+
+                    // Offline Local Draft Mode Button (skip Firestore network calls gracefully)
+                    OutlinedButton(
+                        onClick = {
+                            errorMessage = null
+                            infoNotice = null
+                            onContinueOfflineDraft()
+                        },
+                        enabled = !isLoading,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("continue_offline_draft_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MeridianCyan.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MeridianCyan,
+                            containerColor = MeridianCyan.copy(alpha = 0.08f)
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CloudOff,
+                            contentDescription = "Continue Offline in Local Draft Mode",
+                            tint = MeridianCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Continue Offline (Local Draft Mode)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        text = "Draft lore locally without cloud sync and export world_bible.json or Markdown anytime.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedStarlight,
+                        textAlign = TextAlign.Center
+                    )
 
                     if (cachedDiscord != null) {
                         Row(

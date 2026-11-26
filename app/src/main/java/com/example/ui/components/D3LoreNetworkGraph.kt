@@ -1,6 +1,9 @@
 package com.example.ui.components
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Hub
@@ -97,6 +101,17 @@ enum class D3GraphNodeFilter(val label: String) {
     CHARACTERS_ONLY("Characters"),
     PLOT_ONLY("Plot & Events"),
     WORLD_AND_FACTIONS("World & Factions")
+}
+
+internal fun isNetworkAvailable(context: Context): Boolean {
+    return try {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val activeNetwork = cm.activeNetwork ?: return false
+        val capabilities = cm.getNetworkCapabilities(activeNetwork) ?: return false
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    } catch (_: Exception) {
+        true
+    }
 }
 
 private fun Color.toCssHex(): String {
@@ -770,13 +785,20 @@ private val D3_NETWORK_GRAPH_HTML: String = """
         });
       }
 
+      var reportedOffline = false
       window.updateLoreGraph = function(payloadJson) {
         try {
           latestPayload = typeof payloadJson === 'string' ? JSON.parse(payloadJson) : payloadJson;
           if (typeof d3 !== 'undefined') {
+            reportedOffline = false;
             renderWithD3(latestPayload);
+            sendAction('d3-ready');
           } else {
             renderOfflineFallback(latestPayload);
+            if (!reportedOffline) {
+              reportedOffline = true;
+              sendAction('d3-offline');
+            }
           }
         } catch (err) {
           badgeEl.textContent = 'Graph Render Error: ' + err.message;
@@ -863,6 +885,7 @@ fun D3LoreNetworkGraph(
     onApplyCategoryColorPreset: (String, Map<NodeCategory, String>) -> Unit = { _, _ -> },
     onResetCategoryColors: () -> Unit = {},
     onUpdateNodeColor: (LoreNode, String) -> Unit = { _, _ -> },
+    onSwitchToCanvasEditor: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -873,6 +896,7 @@ fun D3LoreNetworkGraph(
     var isMetadataPanelCollapsed by remember { mutableStateOf(false) }
     var showEdgeLabels by remember { mutableStateOf(true) }
     var isWebViewPageReady by remember { mutableStateOf(false) }
+    var isD3CdnUnavailable by remember { mutableStateOf(!isNetworkAvailable(context)) }
 
     LaunchedEffect(selectedNodeId) {
         if (selectedNodeId != null) {
@@ -967,6 +991,12 @@ fun D3LoreNetworkGraph(
                             }
                             "clear" -> {
                                 latestOnSelectNode(null)
+                            }
+                            "d3-offline" -> {
+                                isD3CdnUnavailable = true
+                            }
+                            "d3-ready" -> {
+                                isD3CdnUnavailable = false
                             }
                         }
                         return true
@@ -1293,6 +1323,57 @@ fun D3LoreNetworkGraph(
                                     modifier = Modifier.size(12.dp)
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Offline / CDN Unavailable Resilience Banner with 1-Tap Switch to Pure-Compose JGraphT Canvas
+            AnimatedVisibility(visible = isD3CdnUnavailable) {
+                Surface(
+                    color = DeepTwilightSurface.copy(alpha = 0.96f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.2.dp, AstrolabeGold.copy(alpha = 0.8f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("d3_offline_fallback_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CloudOff,
+                            contentDescription = "Offline Mode Graph Fallback",
+                            tint = AstrolabeGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "D3.js CDN unavailable offline",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ParchmentWhite,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Showing static SVG preview. Switch to native Canvas Editor for full offline JGraphT physics & dragging.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedStarlight
+                            )
+                        }
+                        Button(
+                            onClick = onSwitchToCanvasEditor,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AstrolabeGold,
+                                contentColor = ObsidianNight
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("d3_switch_offline_canvas_button")
+                        ) {
+                            Text("Offline Canvas", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }

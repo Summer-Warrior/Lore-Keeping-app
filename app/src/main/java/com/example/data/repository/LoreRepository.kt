@@ -21,6 +21,8 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -31,41 +33,190 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
+
+private const val REPO_MAINTENANCE_PREFS = "loreweaver_repo_maintenance"
+private const val OFFLINE_DRAFT_PREFS = "loreweaver_offline_draft_store"
+private const val KEY_OFFLINE_NODES = "offline_nodes_json"
+private const val KEY_OFFLINE_LINKS = "offline_links_json"
+private const val KEY_OFFLINE_PROFILE = "offline_profile_json"
 
 class LoreRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val appContext: Context? = null,
+    val offlineMode: Boolean = false
 ) {
-    constructor(context: Context) : this(
-        FirestoreInitializer.getInstance(context),
-        Firebase.auth
+    constructor(context: Context, offlineMode: Boolean = false) : this(
+        db = FirestoreInitializer.getInstance(context),
+        auth = Firebase.auth,
+        appContext = context.applicationContext,
+        offlineMode = offlineMode
     )
 
     private val httpClient by lazy { OkHttpClient() }
 
+    private val offlineProfileFlow = MutableStateFlow<UserProfile?>(null)
+    private val offlineNodesFlow = MutableStateFlow<List<LoreNode>>(emptyList())
+    private val offlineLinksFlow = MutableStateFlow<List<LoreLink>>(emptyList())
+    private val offlineAuditsFlow = MutableStateFlow<List<ConsistencyAudit>>(emptyList())
+
+    init {
+        if (offlineMode) {
+            loadOfflineDraftStore()
+        }
+    }
+
+    private fun loadOfflineDraftStore() {
+        val prefs = appContext?.getSharedPreferences(OFFLINE_DRAFT_PREFS, Context.MODE_PRIVATE) ?: return
+        offlineProfileFlow.value = runCatching {
+            val raw = prefs.getString(KEY_OFFLINE_PROFILE, null) ?: return@runCatching null
+            val obj = JSONObject(raw)
+            UserProfile(
+                id = obj.optString("id", "offline_local_draft"),
+                userId = obj.optString("userId", "offline_local_draft"),
+                displayName = obj.optString("displayName", "Offline Draft Writer"),
+                email = obj.optString("email", "Local Draft Mode"),
+                discordConnected = obj.optBoolean("discordConnected", false),
+                discordHandle = obj.optString("discordHandle", ""),
+                discordUserId = obj.optString("discordUserId", ""),
+                discordGuildName = obj.optString("discordGuildName", ""),
+                discordWebhookUrl = obj.optString("discordWebhookUrl", ""),
+                preferredModel = obj.optString("preferredModel", "gemini-3.8-flash")
+            )
+        }.getOrNull() ?: UserProfile(
+            id = "offline_local_draft",
+            userId = "offline_local_draft",
+            displayName = "Offline Draft Writer",
+            email = "Local Draft Mode (No Cloud Sync)"
+        )
+
+        offlineNodesFlow.value = runCatching {
+            val raw = prefs.getString(KEY_OFFLINE_NODES, null) ?: return@runCatching emptyList()
+            val arr = JSONArray(raw)
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                LoreNode(
+                    id = o.optString("id"),
+                    userId = o.optString("userId", "offline_local_draft"),
+                    worldName = o.optString("worldName", "Untitled Story"),
+                    nodeType = o.optString("nodeType", NodeCategory.CHARACTER.name),
+                    title = o.optString("title"),
+                    subtitle = o.optString("subtitle"),
+                    summary = o.optString("summary"),
+                    eraTag = o.optString("eraTag"),
+                    traits = o.optString("traits"),
+                    status = o.optString("status", "Draft"),
+                    canvasX = o.optLong("canvasX", 260L),
+                    canvasY = o.optLong("canvasY", 220L),
+                    colorHex = o.optString("colorHex", "#34D399")
+                )
+            }
+        }.getOrDefault(emptyList())
+
+        offlineLinksFlow.value = runCatching {
+            val raw = prefs.getString(KEY_OFFLINE_LINKS, null) ?: return@runCatching emptyList()
+            val arr = JSONArray(raw)
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                LoreLink(
+                    id = o.optString("id"),
+                    userId = o.optString("userId", "offline_local_draft"),
+                    worldName = o.optString("worldName", "Untitled Story"),
+                    sourceNodeId = o.optString("sourceNodeId"),
+                    targetNodeId = o.optString("targetNodeId"),
+                    relationLabel = o.optString("relationLabel"),
+                    relationType = o.optString("relationType", LinkCategory.ALLIANCE.name),
+                    notes = o.optString("notes")
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persistOfflineDraftStore() {
+        val prefs = appContext?.getSharedPreferences(OFFLINE_DRAFT_PREFS, Context.MODE_PRIVATE) ?: return
+        val nodesArr = JSONArray()
+        offlineNodesFlow.value.forEach { n ->
+            nodesArr.put(
+                JSONObject().apply {
+                    put("id", n.id)
+                    put("userId", n.userId)
+                    put("worldName", n.worldName)
+                    put("nodeType", n.nodeType)
+                    put("title", n.title)
+                    put("subtitle", n.subtitle)
+                    put("summary", n.summary)
+                    put("eraTag", n.eraTag)
+                    put("traits", n.traits)
+                    put("status", n.status)
+                    put("canvasX", n.canvasX)
+                    put("canvasY", n.canvasY)
+                    put("colorHex", n.colorHex)
+                }
+            )
+        }
+        val linksArr = JSONArray()
+        offlineLinksFlow.value.forEach { l ->
+            linksArr.put(
+                JSONObject().apply {
+                    put("id", l.id)
+                    put("userId", l.userId)
+                    put("worldName", l.worldName)
+                    put("sourceNodeId", l.sourceNodeId)
+                    put("targetNodeId", l.targetNodeId)
+                    put("relationLabel", l.relationLabel)
+                    put("relationType", l.relationType)
+                    put("notes", l.notes)
+                }
+            )
+        }
+        val profileObj = offlineProfileFlow.value?.let { p ->
+            JSONObject().apply {
+                put("id", p.id)
+                put("userId", p.userId)
+                put("displayName", p.displayName)
+                put("email", p.email)
+                put("discordConnected", p.discordConnected)
+                put("discordHandle", p.discordHandle)
+                put("discordUserId", p.discordUserId)
+                put("discordGuildName", p.discordGuildName)
+                put("discordWebhookUrl", p.discordWebhookUrl)
+                put("preferredModel", p.preferredModel)
+            }.toString()
+        }
+        prefs.edit()
+            .putString(KEY_OFFLINE_NODES, nodesArr.toString())
+            .putString(KEY_OFFLINE_LINKS, linksArr.toString())
+            .apply { if (profileObj != null) putString(KEY_OFFLINE_PROFILE, profileObj) }
+            .apply()
+    }
+
     private fun requireUserId(): String {
+        if (offlineMode) return "offline_local_draft"
         return auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
     }
 
     // --- USER PROFILE & DISCORD LINKING ---
 
-    fun observeUserProfile(userId: String = requireUserId()): Flow<UserProfile?> = flow {
-        val path = "users/$userId"
-        emitAll(
-            db.collection("users").document(userId)
-                .snapshots()
-                .map { snapshot ->
-                    if (snapshot.exists()) {
-                        snapshot.toObject(
-                            UserProfile::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
-                    } else {
-                        null
+    fun observeUserProfile(userId: String = requireUserId()): Flow<UserProfile?> =
+        if (offlineMode) offlineProfileFlow.asStateFlow() else flow {
+            val path = "users/$userId"
+            emitAll(
+                db.collection("users").document(userId)
+                    .snapshots()
+                    .map { snapshot ->
+                        if (snapshot.exists()) {
+                            snapshot.toObject(
+                                UserProfile::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        } else {
+                            null
+                        }
                     }
-                }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
@@ -90,6 +241,16 @@ class LoreRepository(
         discordWebhookUrl: String = "",
         preferredModel: String = "gemini-3.8-flash"
     ): Result<Unit> = runCatching {
+        if (offlineMode) {
+            val existing = offlineProfileFlow.value
+            offlineProfileFlow.value = (existing ?: UserProfile(id = "offline_local_draft", userId = "offline_local_draft")).copy(
+                displayName = displayName.trim().ifBlank { "Offline Draft Writer" }.take(80),
+                email = email.trim().ifBlank { "Local Draft Mode (No Cloud Sync)" }.take(150),
+                preferredModel = existing?.preferredModel ?: preferredModel
+            )
+            persistOfflineDraftStore()
+            return@runCatching
+        }
         val uid = requireUserId()
         val docRef = db.collection("users").document(uid)
         try {
@@ -144,13 +305,19 @@ class LoreRepository(
     }
 
     suspend fun updatePreferredModel(modelId: String): Result<Unit> = runCatching {
-        val uid = requireUserId()
-        val docRef = db.collection("users").document(uid)
         val safeModel = if (modelId in listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-argon")) {
             modelId
         } else {
             "gemini-3.8-flash"
         }
+        if (offlineMode) {
+            offlineProfileFlow.value = (offlineProfileFlow.value ?: UserProfile(id = "offline_local_draft", userId = "offline_local_draft"))
+                .copy(preferredModel = safeModel)
+            persistOfflineDraftStore()
+            return@runCatching
+        }
+        val uid = requireUserId()
+        val docRef = db.collection("users").document(uid)
         try {
             val snap = docRef.get().await()
             if (snap.exists()) {
@@ -181,12 +348,23 @@ class LoreRepository(
         discordGuildName: String,
         discordWebhookUrl: String
     ): Result<Unit> = runCatching {
-        val uid = requireUserId()
-        val docRef = db.collection("users").document(uid)
         val safeHandle = discordHandle.trim().ifBlank { "writer_scribe" }.take(80)
         val safeId = discordUserId.trim().ifBlank { "8492019384710293" }.take(64)
         val safeGuild = discordGuildName.trim().ifBlank { "Writers Lore Sanctum" }.take(100)
         val safeWebhook = discordWebhookUrl.trim().take(500)
+        if (offlineMode) {
+            offlineProfileFlow.value = (offlineProfileFlow.value ?: UserProfile(id = "offline_local_draft", userId = "offline_local_draft")).copy(
+                discordConnected = true,
+                discordHandle = safeHandle,
+                discordUserId = safeId,
+                discordGuildName = safeGuild,
+                discordWebhookUrl = safeWebhook
+            )
+            persistOfflineDraftStore()
+            return@runCatching
+        }
+        val uid = requireUserId()
+        val docRef = db.collection("users").document(uid)
         try {
             val snap = docRef.get().await()
             if (snap.exists()) {
@@ -220,6 +398,17 @@ class LoreRepository(
     }
 
     suspend fun disconnectDiscordAccount(): Result<Unit> = runCatching {
+        if (offlineMode) {
+            offlineProfileFlow.value = offlineProfileFlow.value?.copy(
+                discordConnected = false,
+                discordHandle = "",
+                discordUserId = "",
+                discordGuildName = "",
+                discordWebhookUrl = ""
+            )
+            persistOfflineDraftStore()
+            return@runCatching
+        }
         val uid = requireUserId()
         val docRef = db.collection("users").document(uid)
         try {
@@ -272,33 +461,37 @@ class LoreRepository(
 
     // --- LORE NODES CRUD ---
 
-    fun observeNodes(userId: String = requireUserId()): Flow<List<LoreNode>> = flow {
-        val path = "users/$userId/nodes"
-        emitAll(
-            db.collection("users").document(userId).collection("nodes")
-                .whereEqualTo("userId", userId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        LoreNode::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+    fun observeNodes(userId: String = requireUserId()): Flow<List<LoreNode>> =
+        if (offlineMode) offlineNodesFlow.asStateFlow() else flow {
+            val path = "users/$userId/nodes"
+            emitAll(
+                db.collection("users").document(userId).collection("nodes")
+                    .whereEqualTo("userId", userId)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            LoreNode::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
                     }
-                    throw error
-                }
-        )
-    }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        val exceptionToLog = firestoreError ?: (error as? Exception)
+                        if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                        }
+                        throw error
+                    }
+            )
+        }
 
     suspend fun getNodeById(targetUserId: String, nodeId: String): Result<LoreNode?> = runCatching {
+        if (offlineMode) {
+            return@runCatching offlineNodesFlow.value.firstOrNull { it.id == nodeId }
+        }
         val docRef = db.collection("users").document(targetUserId).collection("nodes").document(nodeId)
         try {
             val snap = docRef.get().await()
@@ -325,6 +518,28 @@ class LoreRepository(
         colorHex: String
     ): Result<String> = runCatching {
         val uid = requireUserId()
+        if (offlineMode) {
+            val validCategory = NodeCategory.fromString(nodeType)
+            val newId = "local_${UUID.randomUUID().toString().take(12)}"
+            val localNode = LoreNode(
+                id = newId,
+                userId = uid,
+                worldName = worldName.trim().ifBlank { "Untitled Story" }.take(80),
+                nodeType = validCategory.name,
+                title = title.trim().ifBlank { "Unnamed Lore Entry" }.take(100),
+                subtitle = subtitle.trim().take(140),
+                summary = summary.trim().take(2000),
+                eraTag = eraTag.trim().take(60),
+                traits = traits.trim().take(600),
+                status = status.trim().ifBlank { "Draft" }.take(60),
+                canvasX = canvasX.coerceIn(-9000L, 9000L),
+                canvasY = canvasY.coerceIn(-9000L, 9000L),
+                colorHex = colorHex.trim().ifBlank { validCategory.defaultHex }.take(16)
+            )
+            offlineNodesFlow.value = offlineNodesFlow.value + localNode
+            persistOfflineDraftStore()
+            return@runCatching newId
+        }
         val docRef = db.collection("users").document(uid).collection("nodes").document()
         val nodeModel = LoreNode(
             userId = uid,
@@ -355,6 +570,13 @@ class LoreRepository(
     suspend fun updateNode(node: LoreNode): Result<Unit> = runCatching {
         val uid = requireUserId()
         require(node.id.isNotBlank()) { "Node ID must not be blank for update" }
+        if (offlineMode) {
+            offlineNodesFlow.value = offlineNodesFlow.value.map { existing ->
+                if (existing.id == node.id) node.copy(userId = uid) else existing
+            }
+            persistOfflineDraftStore()
+            return@runCatching
+        }
         val docRef = db.collection("users").document(uid).collection("nodes").document(node.id)
         val updates = node.toFirestoreUpdatePayload()
         try {
@@ -370,6 +592,15 @@ class LoreRepository(
     suspend fun updateNodeCoordinates(nodeId: String, newX: Long, newY: Long): Result<Unit> = runCatching {
         val uid = requireUserId()
         require(nodeId.isNotBlank()) { "Node ID must not be blank" }
+        if (offlineMode) {
+            val safeX = newX.coerceIn(-9000L, 9000L)
+            val safeY = newY.coerceIn(-9000L, 9000L)
+            offlineNodesFlow.value = offlineNodesFlow.value.map { existing ->
+                if (existing.id == nodeId) existing.copy(canvasX = safeX, canvasY = safeY) else existing
+            }
+            persistOfflineDraftStore()
+            return@runCatching
+        }
         val docRef = db.collection("users").document(uid).collection("nodes").document(nodeId)
         try {
             docRef.update(
@@ -390,6 +621,14 @@ class LoreRepository(
     suspend fun updateNodeColor(nodeId: String, colorHex: String): Result<Unit> = runCatching {
         val uid = requireUserId()
         require(nodeId.isNotBlank()) { "Node ID must not be blank" }
+        if (offlineMode) {
+            val cleanHex = colorHex.trim().take(16)
+            offlineNodesFlow.value = offlineNodesFlow.value.map { existing ->
+                if (existing.id == nodeId) existing.copy(colorHex = cleanHex) else existing
+            }
+            persistOfflineDraftStore()
+            return@runCatching
+        }
         val docRef = db.collection("users").document(uid).collection("nodes").document(nodeId)
         try {
             docRef.update(
@@ -408,6 +647,11 @@ class LoreRepository(
 
     suspend fun deleteNode(nodeId: String): Result<Unit> = runCatching {
         val uid = requireUserId()
+        if (offlineMode) {
+            offlineNodesFlow.value = offlineNodesFlow.value.filterNot { it.id == nodeId }
+            persistOfflineDraftStore()
+            return@runCatching
+        }
         val docRef = db.collection("users").document(uid).collection("nodes").document(nodeId)
         try {
             docRef.delete().await()
@@ -421,31 +665,32 @@ class LoreRepository(
 
     // --- LORE LINKS CRUD ---
 
-    fun observeLinks(userId: String = requireUserId()): Flow<List<LoreLink>> = flow {
-        val path = "users/$userId/links"
-        emitAll(
-            db.collection("users").document(userId).collection("links")
-                .whereEqualTo("userId", userId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        LoreLink::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+    fun observeLinks(userId: String = requireUserId()): Flow<List<LoreLink>> =
+        if (offlineMode) offlineLinksFlow.asStateFlow() else flow {
+            val path = "users/$userId/links"
+            emitAll(
+                db.collection("users").document(userId).collection("links")
+                    .whereEqualTo("userId", userId)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            LoreLink::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
                     }
-                    throw error
-                }
-        )
-    }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        val exceptionToLog = firestoreError ?: (error as? Exception)
+                        if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                        }
+                        throw error
+                    }
+            )
+        }
 
     suspend fun createLink(
         worldName: String,
@@ -458,6 +703,22 @@ class LoreRepository(
         val uid = requireUserId()
         require(sourceNodeId.isNotBlank() && targetNodeId.isNotBlank() && sourceNodeId != targetNodeId) {
             "Source and Target nodes must be distinct non-empty IDs"
+        }
+        if (offlineMode) {
+            val newId = "local_link_${UUID.randomUUID().toString().take(12)}"
+            val localLink = LoreLink(
+                id = newId,
+                userId = uid,
+                worldName = worldName.trim().ifBlank { "Untitled Story" }.take(80),
+                sourceNodeId = sourceNodeId.trim().take(128),
+                targetNodeId = targetNodeId.trim().take(128),
+                relationLabel = relationLabel.trim().ifBlank { "Connected to" }.take(80),
+                relationType = LinkCategory.fromString(relationType).name,
+                notes = notes.trim().take(600)
+            )
+            offlineLinksFlow.value = offlineLinksFlow.value + localLink
+            persistOfflineDraftStore()
+            return@runCatching newId
         }
         val docRef = db.collection("users").document(uid).collection("links").document()
         val linkModel = LoreLink(
@@ -494,8 +755,23 @@ class LoreRepository(
         require(sourceNodeId.isNotBlank() && targetNodeId.isNotBlank() && sourceNodeId != targetNodeId) {
             "Source and Target nodes must be distinct non-empty IDs"
         }
-        val docRef = db.collection("users").document(uid).collection("links").document(linkId)
         val validRelation = LinkCategory.fromString(relationType).name
+        if (offlineMode) {
+            offlineLinksFlow.value = offlineLinksFlow.value.map { existing ->
+                if (existing.id == linkId) {
+                    existing.copy(
+                        sourceNodeId = sourceNodeId.trim().take(128),
+                        targetNodeId = targetNodeId.trim().take(128),
+                        relationLabel = relationLabel.trim().ifBlank { "Connected to" }.take(80),
+                        relationType = validRelation,
+                        notes = notes.trim().take(600)
+                    )
+                } else existing
+            }
+            persistOfflineDraftStore()
+            return@runCatching
+        }
+        val docRef = db.collection("users").document(uid).collection("links").document(linkId)
         val updates = mapOf(
             "sourceNodeId" to sourceNodeId.trim().take(128),
             "targetNodeId" to targetNodeId.trim().take(128),
@@ -516,6 +792,11 @@ class LoreRepository(
 
     suspend fun deleteLink(linkId: String): Result<Unit> = runCatching {
         val uid = requireUserId()
+        if (offlineMode) {
+            offlineLinksFlow.value = offlineLinksFlow.value.filterNot { it.id == linkId }
+            persistOfflineDraftStore()
+            return@runCatching
+        }
         val docRef = db.collection("users").document(uid).collection("links").document(linkId)
         try {
             docRef.delete().await()
@@ -529,31 +810,32 @@ class LoreRepository(
 
     // --- CONSISTENCY AUDITS CRUD ---
 
-    fun observeAudits(userId: String = requireUserId()): Flow<List<ConsistencyAudit>> = flow {
-        val path = "users/$userId/audits"
-        emitAll(
-            db.collection("users").document(userId).collection("audits")
-                .whereEqualTo("userId", userId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        ConsistencyAudit::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+    fun observeAudits(userId: String = requireUserId()): Flow<List<ConsistencyAudit>> =
+        if (offlineMode) offlineAuditsFlow.asStateFlow() else flow {
+            val path = "users/$userId/audits"
+            emitAll(
+                db.collection("users").document(userId).collection("audits")
+                    .whereEqualTo("userId", userId)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            ConsistencyAudit::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
                     }
-                    throw error
-                }
-        )
-    }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        val exceptionToLog = firestoreError ?: (error as? Exception)
+                        if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                        }
+                        throw error
+                    }
+            )
+        }
 
     suspend fun saveConsistencyAudit(
         worldName: String,
@@ -564,6 +846,20 @@ class LoreRepository(
         analysisReport: String
     ): Result<String> = runCatching {
         val uid = requireUserId()
+        if (offlineMode) {
+            val newId = "local_audit_${UUID.randomUUID().toString().take(12)}"
+            offlineAuditsFlow.value = offlineAuditsFlow.value + ConsistencyAudit(
+                id = newId,
+                userId = uid,
+                worldName = worldName.trim().ifBlank { "Untitled Story" }.take(80),
+                auditTitle = auditTitle.trim().ifBlank { "Continuity & Lore Audit" }.take(120),
+                modelUsed = modelUsed.trim().ifBlank { "gemini-3.8-flash" }.take(60),
+                consistencyScore = consistencyScore.coerceIn(0L, 100L),
+                verdict = verdict.trim().ifBlank { "Canon Verified" }.take(80),
+                analysisReport = analysisReport.trim().ifBlank { "No report generated." }.take(5000)
+            )
+            return@runCatching newId
+        }
         val docRef = db.collection("users").document(uid).collection("audits").document()
         val payload = mapOf(
             "userId" to uid,
@@ -591,9 +887,18 @@ class LoreRepository(
      * Removes any pre-populated starter template nodes ("Kaelen Vance", "Empress Lyra Solis",
      * "Citadel of Glass", "The Sundering of 402 AE", "The Chronos Loom", "The Glass Concordat")
      * and their links so the workspace starts clean without hardcoded templates.
+     * Gated by a per-user SharedPreferences flag (`starter_template_purged_v1_<userId>`) to avoid
+     * redundant Firestore full-collection scans on subsequent app launches.
      */
     suspend fun purgeStarterTemplateNodesIfNeeded(): Result<Int> = runCatching {
+        if (offlineMode) return@runCatching 0
         val uid = requireUserId()
+        val purgePrefKey = "starter_template_purged_v1_$uid"
+        val prefs = appContext?.getSharedPreferences(REPO_MAINTENANCE_PREFS, Context.MODE_PRIVATE)
+        if (prefs?.getBoolean(purgePrefKey, false) == true) {
+            return@runCatching 0
+        }
+
         val templateTitles = setOf(
             "Kaelen Vance",
             "Empress Lyra Solis",
@@ -632,6 +937,8 @@ class LoreRepository(
                 }
             }
         }
+
+        prefs?.edit()?.putBoolean(purgePrefKey, true)?.apply()
         removedNodeIds.size
     }
 
@@ -641,6 +948,14 @@ class LoreRepository(
     suspend fun deleteStoryWorld(worldName: String): Result<Int> = runCatching {
         val uid = requireUserId()
         val target = worldName.trim()
+        if (offlineMode) {
+            val before = offlineNodesFlow.value.size
+            offlineNodesFlow.value = offlineNodesFlow.value.filterNot { it.worldName.equals(target, ignoreCase = true) }
+            offlineLinksFlow.value = offlineLinksFlow.value.filterNot { it.worldName.equals(target, ignoreCase = true) }
+            offlineAuditsFlow.value = offlineAuditsFlow.value.filterNot { it.worldName.equals(target, ignoreCase = true) }
+            persistOfflineDraftStore()
+            return@runCatching before - offlineNodesFlow.value.size
+        }
         var deletedCount = 0
 
         val nodesSnap = db.collection("users").document(uid).collection("nodes")

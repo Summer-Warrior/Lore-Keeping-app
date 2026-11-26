@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Publish
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Button
@@ -122,7 +123,8 @@ fun CodexTimelineScreen(
     onCreateNewProject: () -> Unit = {},
     onOpenExternalSourceImport: () -> Unit = {},
     onOpenUrlInWebView: (title: String, url: String) -> Unit = { _, _ -> },
-    onOpenLinksSidebar: () -> Unit = {}
+    onOpenLinksSidebar: () -> Unit = {},
+    onOpenPublishWorldBible: () -> Unit = {}
 ) {
     val nodeById = remember(nodes) { nodes.associateBy { it.id } }
 
@@ -206,7 +208,8 @@ fun CodexTimelineScreen(
             onCreateNewProject = onCreateNewProject,
             onOpenExternalSourceImport = onOpenExternalSourceImport,
             onOpenUrlInWebView = onOpenUrlInWebView,
-            onOpenLinksSidebar = onOpenLinksSidebar
+            onOpenLinksSidebar = onOpenLinksSidebar,
+            onOpenPublishWorldBible = onOpenPublishWorldBible
         )
     }
 }
@@ -230,7 +233,8 @@ private fun WikiEncyclopediaIndexView(
     onCreateNewProject: () -> Unit = {},
     onOpenExternalSourceImport: () -> Unit = {},
     onOpenUrlInWebView: (title: String, url: String) -> Unit = { _, _ -> },
-    onOpenLinksSidebar: () -> Unit = {}
+    onOpenLinksSidebar: () -> Unit = {},
+    onOpenPublishWorldBible: () -> Unit = {}
 ) {
     val nodeById = remember(nodes) { nodes.associateBy { it.id } }
     val savedExternalLinks = remember(nodes) { extractSavedExternalLinks(nodes) }
@@ -342,6 +346,71 @@ private fun WikiEncyclopediaIndexView(
                         text = "Import",
                         style = MaterialTheme.typography.labelMedium,
                         color = MeridianCyan,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        // Admin World-Bible Publishing Card (JSON for User Wiki Viewer & Markdown for Gemini Notebook)
+        Surface(
+            color = ElevatedCodexCard,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, AstrolabeGold.copy(alpha = 0.55f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onOpenPublishWorldBible() }
+                .testTag("wiki_publish_world_bible_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(AstrolabeGold.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Publish,
+                            contentDescription = "Publish World-Bible",
+                            tint = AstrolabeGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Publish World-Bible (JSON / Notebook .md)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ParchmentWhite,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Export read-only world_bible.json or MPV_01_LORE_AND_WIKI.md (${nodes.size} nodes)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MutedStarlight
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    color = AstrolabeGold.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, AstrolabeGold.copy(alpha = 0.6f))
+                ) {
+                    Text(
+                        text = "Publish",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AstrolabeGold,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
