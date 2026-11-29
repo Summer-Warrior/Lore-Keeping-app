@@ -82,8 +82,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.auth.DiscordOAuthCallbackResult
 import com.example.auth.signOut
+import com.example.data.ai.AndroidSecureAiKeyVault
 import com.example.data.ai.BrainstormPromptMode
 import com.example.data.ai.LoreAiService
+import com.example.data.ai.OmniAiHub
 import com.example.data.model.ConsistencyAudit
 import com.example.data.model.LoreLink
 import com.example.data.model.LoreNode
@@ -97,6 +99,7 @@ import com.example.ui.components.ExternalSourceImportDialog
 import com.example.ui.components.LoreNetworkGraphVisualizer
 import com.example.ui.components.NewStoryDialog
 import com.example.ui.components.NodeEditorDialog
+import com.example.ui.components.NotebookImportDialog
 import com.example.ui.components.PublishWorldBibleDialog
 import com.example.ui.components.SavedExternalLinksSidebarPanel
 import com.example.ui.components.SourceWebViewImporterDialog
@@ -154,7 +157,11 @@ fun LoreWeaverWorkspace(
                 context = context,
                 offlineMode = isOfflineMode
             ),
-            aiService = LoreAiService(),
+            aiService = LoreAiService(
+                omniAiHub = OmniAiHub(
+                    keyVault = AndroidSecureAiKeyVault(context)
+                )
+            ),
             currentUserId = currentUserId,
             displayName = userDisplayName,
             email = userEmail
@@ -267,6 +274,7 @@ fun LoreWeaverWorkspace(
     var showExternalSourceDialog by remember { mutableStateOf(false) }
     var showBrainstormPromptDialog by remember { mutableStateOf(false) }
     var showPublishWorldBibleDialog by remember { mutableStateOf(false) }
+    var showNotebookImportDialog by remember { mutableStateOf(false) }
     var showLinksSidebar by remember { mutableStateOf(false) }
     var useD3GraphView by remember(isOfflineMode) {
         mutableStateOf(!isOfflineMode && isNetworkAvailable(context))
@@ -779,7 +787,8 @@ fun LoreWeaverWorkspace(
                                         activeWebViewLink = title to url
                                     },
                                     onOpenLinksSidebar = { showLinksSidebar = true },
-                                    onOpenPublishWorldBible = { showPublishWorldBibleDialog = true }
+                                    onOpenPublishWorldBible = { showPublishWorldBibleDialog = true },
+                                    onOpenNotebookImport = { showNotebookImportDialog = true }
                                 )
                             }
 
@@ -986,6 +995,9 @@ fun LoreWeaverWorkspace(
                                 viewModel.clearExternalSourceHubState()
                                 showExternalSourceDialog = true
                             },
+                            onOpenNotebookImport = {
+                                showNotebookImportDialog = true
+                            },
                             onJumpToNode = { node ->
                                 viewModel.selectNode(node.id)
                                 currentDestination = WorkspaceDestination.NODE_CANVAS
@@ -1035,6 +1047,10 @@ fun LoreWeaverWorkspace(
                         showLinksSidebar = false
                         viewModel.clearExternalSourceHubState()
                         showExternalSourceDialog = true
+                    },
+                    onOpenNotebookImport = {
+                        showLinksSidebar = false
+                        showNotebookImportDialog = true
                     },
                     onJumpToNode = { node ->
                         showLinksSidebar = false
@@ -1116,7 +1132,7 @@ fun LoreWeaverWorkspace(
                 showNodeDialog = false
                 editingNode = null
             },
-            onSaveNode = { nodeType, title, subtitle, summary, eraTag, traits, visualTraits, speciesCode, status, colorHex, connectToId, relLabel, relType ->
+            onSaveNode = { nodeType, title, subtitle, summary, eraTag, traits, visualTraits, speciesCode, mediaRefs, status, colorHex, connectToId, relLabel, relType ->
                 val currentEditing = editingNode
                 if (currentEditing == null) {
                     viewModel.createLoreNode(
@@ -1132,7 +1148,8 @@ fun LoreWeaverWorkspace(
                         relationLabel = relLabel,
                         relationType = relType,
                         visualTraits = visualTraits,
-                        speciesCode = speciesCode
+                        speciesCode = speciesCode,
+                        mediaRefs = mediaRefs
                     )
                 } else {
                     viewModel.updateLoreNode(
@@ -1145,6 +1162,7 @@ fun LoreWeaverWorkspace(
                             traits = traits,
                             visualTraits = visualTraits,
                             speciesCode = speciesCode,
+                            mediaRefs = mediaRefs,
                             status = status,
                             colorHex = colorHex
                         )
@@ -1394,6 +1412,24 @@ fun LoreWeaverWorkspace(
             nodes = worldNodes,
             links = worldLinks,
             onDismiss = { showPublishWorldBibleDialog = false }
+        )
+    }
+
+    if (showNotebookImportDialog) {
+        NotebookImportDialog(
+            worldName = selectedWorld,
+            existingNodes = worldNodes,
+            existingLinks = worldLinks,
+            onCommitBundle = { bundle, mediaVault, onComplete ->
+                viewModel.commitNotebookBundle(
+                    bundle = bundle,
+                    mediaVault = mediaVault,
+                    existingWorldNodes = worldNodes,
+                    existingWorldLinks = worldLinks,
+                    onComplete = onComplete
+                )
+            },
+            onDismiss = { showNotebookImportDialog = false }
         )
     }
 }

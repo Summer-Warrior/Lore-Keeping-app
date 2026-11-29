@@ -8,6 +8,12 @@ val DeepTwilightSurface = Color(0xFF171426)
 val ElevatedCodexCard = Color(0xFF211C35)
 val GlassBorderSubtle = Color(0xFF352E52)
 
+// Hardware-Foundry Obsidian Surface & Accent Tokens
+val FoundryObsidianBg = Color(0xFF0A0E17)
+val FoundryCardSurface = Color(0xFF121826)
+val FoundryCyanAccent = Color(0xFF00E5FF)
+val FoundryBorderSubtle = Color(0xFF1F2B42)
+
 val AstrolabeGold = Color(0xFFF5C451)
 val AstrolabeGoldDim = Color(0xFF423416)
 val ArcaneViolet = Color(0xFFA855F7)

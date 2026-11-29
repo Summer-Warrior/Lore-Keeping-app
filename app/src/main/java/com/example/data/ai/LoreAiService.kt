@@ -1,5 +1,6 @@
 package com.example.data.ai
 
+import android.util.Log
 import com.example.data.model.LoreLink
 import com.example.data.model.LoreNode
 import com.google.firebase.Firebase
@@ -10,8 +11,10 @@ import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -248,7 +251,32 @@ data class BrainstormPromptBundle(
     val ideas: List<BrainstormPromptIdea>
 )
 
-class LoreAiService {
+class LoreAiService(
+    val omniAiHub: OmniAiHub = OmniAiHub()
+) {
+
+    init {
+        omniAiHub.firebaseStudioExecutor = { modelId, request ->
+            try {
+                val combined = buildString {
+                    if (request.systemInstruction.isNotBlank()) {
+                        appendLine(request.systemInstruction.trim())
+                        appendLine()
+                    }
+                    append(request.userPrompt)
+                }
+                val response = selectStreamModel(modelId).generateContent(combined)
+                val text = response.text?.trim().orEmpty()
+                if (text.isBlank()) {
+                    Result.failure(IllegalStateException("Firebase AI returned an empty response."))
+                } else {
+                    Result.success(text)
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
 
     private val allNodeTypes = listOf(
         "CHARACTER",
@@ -1090,11 +1118,99 @@ class LoreAiService {
         }
     }
 
+    private suspend fun executeStructuredJson(
+        firebaseModel: GenerativeModel,
+        prompt: String,
+        expectedJsonShapeHint: String,
+        offlineFallbackJson: () -> JSONObject
+    ): JSONObject {
+        val config = omniAiHub.currentConfig()
+        if (config.activeProvider == OmniAiProvider.OFFLINE) {
+            return offlineFallbackJson()
+        }
+        if (config.activeProvider == OmniAiProvider.FIREBASE_STUDIO) {
+            return try {
+                val response = firebaseModel.generateContent(prompt)
+                parseResponseJsonOrThrow(response)
+            } catch (e: Exception) {
+                if (config.allowOfflineFallbackOnError) {
+                    Log.w("LoreAiService", "Firebase AI structured call failed; falling back to offline advisor", e)
+                    offlineFallbackJson()
+                } else {
+                    throw e
+                }
+            }
+        }
+
+        val request = OmniAiRequest(
+            systemInstruction = "Return ONLY a valid JSON object matching this exact schema shape with no markdown code fences or commentary: $expectedJsonShapeHint",
+            userPrompt = prompt,
+            maxOutputTokens = 1600,
+            temperature = 0.35
+        )
+        return when (val result = omniAiHub.generate(request, config)) {
+            is OmniAiResult.Success -> {
+                if (result.usedOfflineFallback) {
+                    offlineFallbackJson()
+                } else {
+                    val extracted = OmniJsonCodec.extractJsonObjectString(result.text)
+                    if (extracted != null) {
+                        try {
+                            JSONObject(extracted)
+                        } catch (e: JSONException) {
+                            if (config.allowOfflineFallbackOnError) {
+                                Log.w("LoreAiService", "Provider ${result.providerUsed} returned invalid JSON; using offline fallback", e)
+                                offlineFallbackJson()
+                            } else {
+                                throw IllegalStateException(
+                                    "${result.providerUsed.displayName} returned malformed JSON: ${e.message}",
+                                    e
+                                )
+                            }
+                        }
+                    } else if (config.allowOfflineFallbackOnError) {
+                        Log.w("LoreAiService", "Provider ${result.providerUsed} did not return a JSON object; using offline fallback")
+                        offlineFallbackJson()
+                    } else {
+                        throw IllegalStateException(
+                            "${result.providerUsed.displayName} did not return a valid JSON object."
+                        )
+                    }
+                }
+            }
+            is OmniAiResult.Failure -> {
+                throw IllegalStateException(result.reason)
+            }
+        }
+    }
+
+    private fun buildOfflineSuggestedLinksArray(
+        nodes: List<LoreNode>,
+        links: List<LoreLink>
+    ): JSONArray {
+        val diagnostics = OfflineLoreAdvisor.analyzeWorldGraph(nodes, links)
+        val arr = JSONArray()
+        diagnostics.suggestedLinks.forEach { s ->
+            arr.put(
+                JSONObject()
+                    .put("sourceTitle", s.sourceTitle)
+                    .put("targetTitle", s.targetTitle)
+                    .put("relationLabel", s.relationLabel)
+                    .put("relationType", s.relationType)
+                    .put("reason", s.reason)
+            )
+        }
+        return arr
+    }
+
     private fun buildWorldGraphContext(
         worldName: String,
         nodes: List<LoreNode>,
         links: List<LoreLink>
     ): String {
+        if (omniAiHub.currentConfig().lowTokenMicroPromptMode) {
+            return OmniAiMicroPromptOptimizer.compactWorldGraphContext(worldName, nodes, links)
+        }
         val nodeById = nodes.associateBy { it.id }
         val universalLaws = nodes.filter { it.nodeType.equals("UNIVERSAL_LAW", ignoreCase = true) }
         val universalLawsBlock = if (universalLaws.isNotEmpty()) {
@@ -1190,8 +1306,28 @@ class LoreAiService {
             $contextText
         """.trimIndent()
 
-        val response = selectRealWorldImportModel(modelId).generateContent(prompt)
-        val json = parseResponseJsonOrThrow(response)
+        val json = executeStructuredJson(
+            firebaseModel = selectRealWorldImportModel(modelId),
+            prompt = prompt,
+            expectedJsonShapeHint = "{nodeType, title, subtitle, summary, eraTag, traits, status, suggestedTargetTitle, suggestedRelationLabel, suggestedRelationType, harmonizationSummary, postInputAdjustments:[], existingNodeHarmonizations:[{existingNodeTitle,updatedEraTag,updatedTraits,updatedSummary,harmonizationReason}], suggestedLinks:[{sourceTitle,targetTitle,relationLabel,relationType,reason}]}",
+            offlineFallbackJson = {
+                JSONObject()
+                    .put("nodeType", preferredCategory ?: "ARTIFACT")
+                    .put("title", sourceTitle)
+                    .put("subtitle", sourceSubtitle.ifBlank { "Imported from $sourceProvider" })
+                    .put("summary", rawSourceExtract.take(1800))
+                    .put("eraTag", "Imported Era")
+                    .put("traits", "Source: $sourceProvider | Offline Deterministic Import")
+                    .put("status", "Canon (Offline Import)")
+                    .put("suggestedTargetTitle", existingNodes.firstOrNull()?.title.orEmpty())
+                    .put("suggestedRelationLabel", "Imported reference")
+                    .put("suggestedRelationType", "LORE_BINDING")
+                    .put("harmonizationSummary", "[Offline Deterministic Mode] Imported \"$sourceTitle\" from $sourceProvider directly without cloud rewriting.")
+                    .put("postInputAdjustments", JSONArray().put("Preserved original extract text offline; run AI audit when online for deeper canon harmonization."))
+                    .put("existingNodeHarmonizations", JSONArray())
+                    .put("suggestedLinks", buildOfflineSuggestedLinksArray(existingNodes, existingLinks))
+            }
+        )
 
         val draft = GeneratedLoreNodeDraft(
             nodeType = json.optString("nodeType", preferredCategory ?: "ARTIFACT"),
@@ -1338,8 +1474,36 @@ class LoreAiService {
             Return a structured evaluation. If there are any factual or universal science contradictions, list each conflict with its `conflictType`, `conflictingNodeTitle`, `explanation`, and `suggestedFix`, and provide canon-harmonized `recommendedEraTag`, `recommendedTraits`, and `recommendedSummary`.
         """.trimIndent()
 
-        val response = selectNodeCheckModel(modelId).generateContent(prompt)
-        val json = parseResponseJsonOrThrow(response)
+        val json = executeStructuredJson(
+            firebaseModel = selectNodeCheckModel(modelId),
+            prompt = prompt,
+            expectedJsonShapeHint = "{isConsistent, consistencyScore, verdict, analysisOverview, conflicts:[{conflictType,conflictingNodeTitle,explanation,suggestedFix}], recommendedEraTag, recommendedTraits, recommendedSummary}",
+            offlineFallbackJson = {
+                val duplicate = otherNodes.firstOrNull {
+                    it.title.trim().equals(candidateTitle.trim(), ignoreCase = true)
+                }
+                val conflictsArr = JSONArray()
+                if (duplicate != null) {
+                    conflictsArr.put(
+                        JSONObject()
+                            .put("conflictType", "DUPLICATE_OR_CONFLICTING_ENTITY")
+                            .put("conflictingNodeTitle", duplicate.title)
+                            .put("explanation", "Another node in \"$worldName\" already uses the title \"${duplicate.title}\".")
+                            .put("suggestedFix", "Rename this entry or merge its details into the existing \"${duplicate.title}\" node.")
+                    )
+                }
+                val consistent = conflictsArr.length() == 0
+                JSONObject()
+                    .put("isConsistent", consistent)
+                    .put("consistencyScore", if (consistent) 92 else 55)
+                    .put("verdict", if (consistent) "Offline Structural Check Passed" else "Duplicate Title Detected")
+                    .put("analysisOverview", "[Offline Deterministic Mode] Verified \"$candidateTitle\" against ${otherNodes.size} existing local nodes.")
+                    .put("conflicts", conflictsArr)
+                    .put("recommendedEraTag", candidateEraTag.ifBlank { "Unspecified Era" })
+                    .put("recommendedTraits", candidateTraits)
+                    .put("recommendedSummary", candidateSummary)
+            }
+        )
 
         val conflictsArr = json.optJSONArray("conflicts")
         val conflicts = if (conflictsArr != null) {
@@ -1422,8 +1586,23 @@ class LoreAiService {
             $contextText
         """.trimIndent()
 
-        val response = selectLinkDiscoveryModel(modelId).generateContent(prompt)
-        val json = parseResponseJsonOrThrow(response)
+        val json = executeStructuredJson(
+            firebaseModel = selectLinkDiscoveryModel(modelId),
+            prompt = prompt,
+            expectedJsonShapeHint = "{analysisSummary, detectedEntities:[], suggestedLinks:[{sourceTitle,targetTitle,relationLabel,relationType,reason}]}",
+            offlineFallbackJson = {
+                val diag = OfflineLoreAdvisor.analyzeWorldGraph(nodes, links)
+                val entities = JSONArray()
+                nodes.take(12).forEach { entities.put(it.title) }
+                JSONObject()
+                    .put(
+                        "analysisSummary",
+                        "[Offline Deterministic Mode] Scanned ${diag.nodeCount} nodes and ${diag.linkCount} links locally; found ${diag.suggestedLinks.size} structural link candidates."
+                    )
+                    .put("detectedEntities", entities)
+                    .put("suggestedLinks", buildOfflineSuggestedLinksArray(nodes, links))
+            }
+        )
 
         val entitiesArr = json.optJSONArray("detectedEntities")
         val detectedEntities = if (entitiesArr != null) {
@@ -1477,8 +1656,48 @@ class LoreAiService {
             Identify any timeline paradoxes, violations of universal scientific/magic laws, character motive/voice drifts, location mismatches, and suggest meaningful new connections between existing nodes.
         """.trimIndent()
 
-        val response = selectAuditModel(modelId).generateContent(prompt)
-        val json = parseResponseJsonOrThrow(response)
+        val json = executeStructuredJson(
+            firebaseModel = selectAuditModel(modelId),
+            prompt = prompt,
+            expectedJsonShapeHint = "{auditTitle, consistencyScore, verdict, summaryAnalysis, contradictions:[], timelineChecks:[], characterVoiceNotes:[], suggestedLinks:[{sourceTitle,targetTitle,relationLabel,relationType,reason}]}",
+            offlineFallbackJson = {
+                val diag = OfflineLoreAdvisor.analyzeWorldGraph(nodes, links)
+                val contradictions = JSONArray().apply {
+                    diag.duplicateTitles.forEach { title ->
+                        put("Duplicate node title detected: \"$title\".")
+                    }
+                    diag.orphanNodeTitles.take(6).forEach { title ->
+                        put("Orphan node with zero graph links: \"$title\".")
+                    }
+                }
+                val timelineChecks = JSONArray().apply {
+                    if (diag.missingEraTitles.isEmpty()) {
+                        put("All ${diag.nodeCount} lore entries define an Era Tag.")
+                    } else {
+                        put("${diag.missingEraTitles.size} entries lack an Era Tag: ${diag.missingEraTitles.take(6).joinToString(", ")}.")
+                    }
+                }
+                val voiceNotes = JSONArray().apply {
+                    if (diag.missingSummaryTitles.isEmpty()) {
+                        put("Every node includes summary lore text for voice and canon grounding.")
+                    } else {
+                        put("Add fuller summaries to: ${diag.missingSummaryTitles.take(6).joinToString(", ")}.")
+                    }
+                }
+                JSONObject()
+                    .put("auditTitle", "Offline Structural Continuity Audit")
+                    .put("consistencyScore", diag.consistencyScore)
+                    .put("verdict", if (diag.duplicateTitles.isEmpty()) "Offline Structural Check Complete" else "Structural Attention Needed")
+                    .put(
+                        "summaryAnalysis",
+                        "[Offline Deterministic Mode] Audited ${diag.nodeCount} nodes and ${diag.linkCount} links locally (${diag.orphanNodeTitles.size} orphans, ${diag.duplicateTitles.size} duplicate titles, ${diag.missingEraTitles.size} missing eras)."
+                    )
+                    .put("contradictions", contradictions)
+                    .put("timelineChecks", timelineChecks)
+                    .put("characterVoiceNotes", voiceNotes)
+                    .put("suggestedLinks", buildOfflineSuggestedLinksArray(nodes, links))
+            }
+        )
 
         val contradictionsArr = json.optJSONArray("contradictions")
         val contradictions = if (contradictionsArr != null) {
@@ -1546,8 +1765,25 @@ class LoreAiService {
             $contextText
         """.trimIndent()
 
-        val response = selectNodeModel(modelId).generateContent(prompt)
-        val json = parseResponseJsonOrThrow(response)
+        val json = executeStructuredJson(
+            firebaseModel = selectNodeModel(modelId),
+            prompt = prompt,
+            expectedJsonShapeHint = "{nodeType, title, subtitle, summary, eraTag, traits, status, suggestedTargetTitle, suggestedRelationLabel, suggestedRelationType}",
+            offlineFallbackJson = {
+                val cleanPrompt = writerPrompt.trim().ifBlank { "New World Element" }
+                JSONObject()
+                    .put("nodeType", preferredCategory ?: "CHARACTER")
+                    .put("title", cleanPrompt.take(48))
+                    .put("subtitle", "Offline Draft Entry")
+                    .put("summary", "[Offline Deterministic Mode] Draft scaffold created from prompt: $cleanPrompt")
+                    .put("eraTag", nodes.firstOrNull()?.eraTag?.ifBlank { "Current Era" } ?: "Current Era")
+                    .put("traits", "Offline Draft | Requires Generative Expansion")
+                    .put("status", "Draft (Offline)")
+                    .put("suggestedTargetTitle", nodes.firstOrNull()?.title.orEmpty())
+                    .put("suggestedRelationLabel", "Connected to")
+                    .put("suggestedRelationType", "LORE_BINDING")
+            }
+        )
 
         GeneratedLoreNodeDraft(
             nodeType = json.optString("nodeType", preferredCategory ?: "CHARACTER"),
@@ -1608,8 +1844,30 @@ class LoreAiService {
             $contextText
         """.trimIndent()
 
-        val response = selectVividClusterModel(modelId).generateContent(prompt)
-        val json = parseResponseJsonOrThrow(response)
+        val json = executeStructuredJson(
+            firebaseModel = selectVividClusterModel(modelId),
+            prompt = prompt,
+            expectedJsonShapeHint = "{clusterTheme, narrativeOverview, expandedNodes:[{nodeType,title,subtitle,summary,eraTag,traits,status,suggestedTargetTitle,suggestedRelationLabel,suggestedRelationType}], clusterLinks:[{sourceTitle,targetTitle,relationLabel,relationType,reason}]}",
+            offlineFallbackJson = {
+                val anchor = focusNode?.title ?: worldName
+                val seedNode = JSONObject()
+                    .put("nodeType", "LOCATION")
+                    .put("title", "$anchor — Regional Outpost")
+                    .put("subtitle", "Offline Cluster Scaffold")
+                    .put("summary", "[Offline Deterministic Mode] Local scaffold generated without cloud LLM access. Prompt: ${writerPrompt.take(240)}")
+                    .put("eraTag", focusNode?.eraTag?.ifBlank { "Current Era" } ?: "Current Era")
+                    .put("traits", "Offline Scaffold | Ready for Expansion")
+                    .put("status", "Draft")
+                    .put("suggestedTargetTitle", focusNode?.title.orEmpty())
+                    .put("suggestedRelationLabel", "Anchored to")
+                    .put("suggestedRelationType", "GEOGRAPHIC")
+                JSONObject()
+                    .put("clusterTheme", "Offline Structural Scaffold ($anchor)")
+                    .put("narrativeOverview", "[Offline Deterministic Mode] Reconnect an online or local LLM provider in OmniAiHub to synthesize full 5-node sensory clusters.")
+                    .put("expandedNodes", JSONArray().put(seedNode))
+                    .put("clusterLinks", buildOfflineSuggestedLinksArray(nodes, links))
+            }
+        )
 
         val nodesArr = json.optJSONArray("expandedNodes")
         val expandedNodes = if (nodesArr != null) {
@@ -1701,8 +1959,29 @@ class LoreAiService {
             $contextText
         """.trimIndent()
 
-        val response = selectVividClusterModel(modelId).generateContent(prompt)
-        val json = parseResponseJsonOrThrow(response)
+        val json = executeStructuredJson(
+            firebaseModel = selectVividClusterModel(modelId),
+            prompt = prompt,
+            expectedJsonShapeHint = "{clusterTheme, narrativeOverview, expandedNodes:[{nodeType,title,subtitle,summary,eraTag,traits,status,suggestedTargetTitle,suggestedRelationLabel,suggestedRelationType}], clusterLinks:[{sourceTitle,targetTitle,relationLabel,relationType,reason}]}",
+            offlineFallbackJson = {
+                val importedNode = JSONObject()
+                    .put("nodeType", "CHARACTER")
+                    .put("title", sourceTitle.ifBlank { "Imported Lore Entry" })
+                    .put("subtitle", "Imported from $sourceProvider")
+                    .put("summary", rawSourceText.take(1800))
+                    .put("eraTag", "Imported Arc")
+                    .put("traits", "Provider: $sourceProvider | Offline Direct Extract")
+                    .put("status", "Canon")
+                    .put("suggestedTargetTitle", existingNodes.firstOrNull()?.title.orEmpty())
+                    .put("suggestedRelationLabel", "Imported alongside")
+                    .put("suggestedRelationType", "LORE_BINDING")
+                JSONObject()
+                    .put("clusterTheme", sourceTitle.ifBlank { "Imported Source" })
+                    .put("narrativeOverview", "[Offline Deterministic Mode] Preserved \"$sourceTitle\" directly from $sourceProvider without cloud summarization.")
+                    .put("expandedNodes", JSONArray().put(importedNode))
+                    .put("clusterLinks", JSONArray())
+            }
+        )
 
         val nodesArr = json.optJSONArray("expandedNodes")
         val expandedNodes = if (nodesArr != null) {
@@ -1790,8 +2069,26 @@ class LoreAiService {
             $contextText
         """.trimIndent()
 
-        val response = selectUniversalScienceModel(modelId).generateContent(prompt)
-        val json = parseResponseJsonOrThrow(response)
+        val json = executeStructuredJson(
+            firebaseModel = selectUniversalScienceModel(modelId),
+            prompt = prompt,
+            expectedJsonShapeHint = "{lawTitle, scientificDomain, fundamentalAxiom, physicalAndCosmicMechanics, eraTag, traits, suggestedTargetTitle, suggestedRelationLabel, scaleHierarchy:[{scaleTier,mechanismDescription}], narrativeConsequences:[], potentialParadoxes:[], governedNodeLinks:[{targetTitle,relationLabel,reason}]}",
+            offlineFallbackJson = {
+                JSONObject()
+                    .put("lawTitle", "Universal Law of $domainTitle")
+                    .put("scientificDomain", domainTitle)
+                    .put("fundamentalAxiom", customAxiomsOrConstants.ifBlank { "Conservation of causal energy across $worldName." })
+                    .put("physicalAndCosmicMechanics", "[Offline Deterministic Mode] Draft universal law scaffold for $domainTitle. Directive: ${writerDirective.take(300)}")
+                    .put("eraTag", "Universal Constant")
+                    .put("traits", customAxiomsOrConstants.ifBlank { "$domainTitle | Universal Axiom" })
+                    .put("suggestedTargetTitle", nodes.firstOrNull()?.title.orEmpty())
+                    .put("suggestedRelationLabel", "Governs universal mechanics of")
+                    .put("scaleHierarchy", JSONArray())
+                    .put("narrativeConsequences", JSONArray().put("Review and expand this universal axiom once an online or local LLM is active."))
+                    .put("potentialParadoxes", JSONArray())
+                    .put("governedNodeLinks", JSONArray())
+            }
+        )
 
         val lawTitle = json.optString("lawTitle", "Universal Law of $domainTitle").ifBlank {
             "Universal Law of $domainTitle"
@@ -1899,9 +2196,27 @@ class LoreAiService {
             $writerRequest
         """.trimIndent()
 
-        return selectStreamModel(modelId)
-            .generateContentStream(prompt)
-            .map { chunk -> chunk.text.orEmpty() }
+        val config = omniAiHub.currentConfig()
+        if (config.activeProvider == OmniAiProvider.FIREBASE_STUDIO) {
+            return selectStreamModel(modelId)
+                .generateContentStream(prompt)
+                .map { chunk -> chunk.text.orEmpty() }
+        }
+        return flow {
+            val result = omniAiHub.generate(
+                request = OmniAiRequest(
+                    systemInstruction = "You are the LoreWeaver Co-Writer & Continuity Guardian for \"$worldName\".",
+                    userPrompt = prompt,
+                    maxOutputTokens = 1400,
+                    temperature = 0.65
+                ),
+                configOverride = config
+            )
+            when (result) {
+                is OmniAiResult.Success -> emit(result.text)
+                is OmniAiResult.Failure -> throw IllegalStateException(result.reason)
+            }
+        }
     }
 
     /**
@@ -1965,9 +2280,44 @@ class LoreAiService {
             userQuestion
         }
 
-        val chat = selectStreamModel(modelId).startChat(history = initialHistory)
-        return chat.sendMessageStream(finalPrompt)
-            .map { chunk -> chunk.text.orEmpty() }
+        val config = omniAiHub.currentConfig()
+        if (config.activeProvider == OmniAiProvider.FIREBASE_STUDIO) {
+            val chat = selectStreamModel(modelId).startChat(history = initialHistory)
+            return chat.sendMessageStream(finalPrompt)
+                .map { chunk -> chunk.text.orEmpty() }
+        }
+
+        val historyText = priorMessages
+            .filter { !it.isStreaming && !it.isError && it.text.isNotBlank() }
+            .takeLast(8)
+            .joinToString("\n") { msg ->
+                val speaker = if (msg.isUser) "Writer" else "Advisor"
+                "$speaker: ${msg.text.take(500)}"
+            }
+        val combinedPrompt = buildString {
+            if (historyText.isNotBlank()) {
+                appendLine("RECENT CONVERSATION:")
+                appendLine(historyText)
+                appendLine()
+            }
+            appendLine("WRITER QUESTION:")
+            append(finalPrompt)
+        }
+        return flow {
+            val result = omniAiHub.generate(
+                request = OmniAiRequest(
+                    systemInstruction = systemBrief,
+                    userPrompt = combinedPrompt,
+                    maxOutputTokens = 1200,
+                    temperature = 0.45
+                ),
+                configOverride = config
+            )
+            when (result) {
+                is OmniAiResult.Success -> emit(result.text)
+                is OmniAiResult.Failure -> throw IllegalStateException(result.reason)
+            }
+        }
     }
 
     /**
@@ -2025,8 +2375,27 @@ class LoreAiService {
             $userInput
         """.trimIndent()
 
-        val response = selectChatConnectionModel(modelId).generateContent(prompt)
-        val json = parseResponseJsonOrThrow(response)
+        val json = executeStructuredJson(
+            firebaseModel = selectChatConnectionModel(modelId),
+            prompt = prompt,
+            expectedJsonShapeHint = "{reply, suggestedLinks:[{sourceTitle,targetTitle,relationLabel,relationType,reason}]}",
+            offlineFallbackJson = {
+                val diag = OfflineLoreAdvisor.analyzeWorldGraph(nodes, links)
+                val summary = buildString {
+                    append("[Offline Deterministic Mode] Analyzed ${diag.nodeCount} nodes and ${diag.linkCount} links in \"$worldName\" (structural score: ${diag.consistencyScore}/100). ")
+                    if (diag.suggestedLinks.isNotEmpty()) {
+                        append("Proposed ${diag.suggestedLinks.size} deterministic graph connections based on shared eras and cross-mentions.")
+                    } else if (diag.orphanNodeTitles.isNotEmpty()) {
+                        append("Consider linking orphan nodes: ${diag.orphanNodeTitles.take(5).joinToString(", ")}.")
+                    } else {
+                        append("All current nodes are connected; connect an online or local LLM in OmniAiHub for creative brainstorming.")
+                    }
+                }
+                JSONObject()
+                    .put("reply", summary)
+                    .put("suggestedLinks", buildOfflineSuggestedLinksArray(nodes, links))
+            }
+        )
         val reply = json.optString("reply", "").trim()
             .ifBlank { "Here are connection ideas grounded in your current lore graph for $worldName." }
 
@@ -2113,8 +2482,36 @@ class LoreAiService {
             $contextText
         """.trimIndent()
 
-        val response = selectBrainstormPromptModel(modelId).generateContent(prompt)
-        val json = parseResponseJsonOrThrow(response)
+        val json = executeStructuredJson(
+            firebaseModel = selectBrainstormPromptModel(modelId),
+            prompt = prompt,
+            expectedJsonShapeHint = "{worldThemeHook, ideas:[{promptType,headline,writingPrompt,narrativePayoff,involvedNodeTitles:[],suggestedNodeCategory}]}",
+            offlineFallbackJson = {
+                val diag = OfflineLoreAdvisor.analyzeWorldGraph(nodes, links)
+                val anchor = focusNode?.title ?: diag.orphanNodeTitles.firstOrNull() ?: nodes.firstOrNull()?.title ?: worldName
+                val involved = JSONArray().apply {
+                    if (focusNode != null) put(focusNode.title)
+                    else nodes.take(2).forEach { put(it.title) }
+                }
+                val idea1 = JSONObject()
+                    .put("promptType", "CHARACTER_BACKSTORY")
+                    .put("headline", "Unmapped Past of $anchor")
+                    .put("writingPrompt", "What decisive event shaped \"$anchor\" before its earliest recorded Era Tag, and who still remembers the real cost?")
+                    .put("narrativePayoff", "Anchors an unlinked or under-documented entry into the main causal timeline.")
+                    .put("involvedNodeTitles", involved)
+                    .put("suggestedNodeCategory", "TIMELINE_EVENT")
+                val idea2 = JSONObject()
+                    .put("promptType", "PLOT_TWIST")
+                    .put("headline", "Hidden Fracture in $worldName")
+                    .put("writingPrompt", "What if two factions or entities currently unconnected in the graph secretly depend on the same Universal Law or scarce resource?")
+                    .put("narrativePayoff", "Turns isolated lore entries into an active dramatic conflict.")
+                    .put("involvedNodeTitles", involved)
+                    .put("suggestedNodeCategory", "FACTION")
+                JSONObject()
+                    .put("worldThemeHook", "[Offline Deterministic Mode] Structural prompts built from ${diag.nodeCount} local nodes in $worldName.")
+                    .put("ideas", JSONArray().put(idea1).put(idea2))
+            }
+        )
         val worldThemeHook = json.optString("worldThemeHook", "").trim()
             .ifBlank { "Fresh backstory and plot twist prompts woven from $worldName." }
 

@@ -35,8 +35,14 @@ import com.example.data.repository.LoreRepository
 import com.example.data.repository.RealWorldSourceExtract
 import com.example.ui.components.appendExternalLinkToTraits
 import com.example.ui.components.classifyExternalLinkUrl
+import com.example.data.importexport.NotebookImportBundle
+import com.example.data.importexport.NotebookMergePlanner
+import com.example.data.media.LoreMediaVaultGateway
+import com.example.data.media.MediaSaveResult
+import com.example.data.model.LoreMediaRefCodec
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -46,6 +52,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "LoreWeaverVM"
@@ -393,7 +400,8 @@ class LoreWeaverViewModel(
         relationLabel: String = "Connected to",
         relationType: String = "LORE_BINDING",
         visualTraits: String = "",
-        speciesCode: String = ""
+        speciesCode: String = "",
+        mediaRefs: String = ""
     ) {
         viewModelScope.launch {
             val category = NodeCategory.fromString(nodeType)
@@ -413,7 +421,8 @@ class LoreWeaverViewModel(
                 canvasY = canvasY,
                 colorHex = resolvedHex,
                 visualTraits = visualTraits,
-                speciesCode = speciesCode
+                speciesCode = speciesCode,
+                mediaRefs = mediaRefs
             )
             result.onSuccess { newId ->
                 _selectedNodeId.value = newId
@@ -439,6 +448,164 @@ class LoreWeaverViewModel(
             repository.updateNode(node)
                 .onSuccess { _bannerMessage.value = "Updated \"${node.title}\"." }
                 .onFailure { _bannerMessage.value = "Failed to update node: ${it.localizedMessage}" }
+        }
+    }
+
+    /**
+     * Commits a parsed Gemini Canvas / Notebook bundle into the active world graph:
+     * 1. Persists any embedded Base64-decoded images into [mediaVault] on [Dispatchers.IO].
+     * 2. Computes deterministic case-insensitive upserts, non-overlapping coordinates, and
+     *    deduplicated links via [NotebookMergePlanner.planMerge].
+     * 3. Executes node updates, node creates, and resolved link creates through [LoreRepository].
+     */
+    fun commitNotebookBundle(
+        bundle: NotebookImportBundle,
+        mediaVault: LoreMediaVaultGateway,
+        existingWorldNodes: List<LoreNode>? = null,
+        existingWorldLinks: List<LoreLink>? = null,
+        onComplete: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val activeWorld = _selectedWorld.value
+            val currentNodes = existingWorldNodes ?: (nodesState.value as? DataUiState.Success)
+                ?.data
+                ?.filter { it.worldName.equals(activeWorld, ignoreCase = true) }
+                .orEmpty()
+            val currentLinks = existingWorldLinks ?: (linksState.value as? DataUiState.Success)
+                ?.data
+                ?.filter { it.worldName.equals(activeWorld, ignoreCase = true) }
+                .orEmpty()
+
+            var savedImages = 0
+            var failedImages = 0
+            if (bundle.embeddedImages.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    bundle.embeddedImages.forEach { (filename, bytes) ->
+                        when (val saveResult = mediaVault.saveImageBytes(filename, bytes)) {
+                            is MediaSaveResult.Saved -> savedImages++
+                            is MediaSaveResult.Failure -> {
+                                failedImages++
+                                Log.e(TAG, "Notebook embedded image save failed for '$filename': ${saveResult.reason}")
+                            }
+                        }
+                    }
+                }
+            }
+
+            val plan = withContext(Dispatchers.Default) {
+                NotebookMergePlanner.planMerge(
+                    bundle = bundle,
+                    existingNodes = currentNodes,
+                    existingLinks = currentLinks
+                )
+            }
+
+            val titleToNodeId = LinkedHashMap<String, String>(currentNodes.size + plan.creates.size)
+            currentNodes.forEach { node ->
+                val key = node.title.trim().lowercase()
+                if (key.isNotEmpty() && node.id.isNotBlank()) {
+                    titleToNodeId[key] = node.id
+                }
+            }
+
+            var updatedNodes = 0
+            var createdNodes = 0
+            var failedNodes = 0
+
+            plan.updates.forEach { plannedUpdate ->
+                repository.updateNode(plannedUpdate.merged)
+                    .onSuccess {
+                        updatedNodes++
+                        titleToNodeId[plannedUpdate.merged.title.trim().lowercase()] = plannedUpdate.merged.id
+                    }
+                    .onFailure { err ->
+                        failedNodes++
+                        Log.e(TAG, "Failed to update merged node '${plannedUpdate.merged.title}'", err)
+                    }
+            }
+
+            plan.creates.forEach { plannedCreate ->
+                val imported = plannedCreate.imported
+                val category = NodeCategory.fromString(imported.nodeType)
+                val serializedMedia = LoreMediaRefCodec.serializeList(imported.media)
+                val scaledX = (plannedCreate.canvasX * 1000f).toLong().coerceIn(-9000L, 9000L)
+                val scaledY = (plannedCreate.canvasY * 720f).toLong().coerceIn(-9000L, 9000L)
+
+                repository.createNode(
+                    worldName = activeWorld,
+                    nodeType = category.name,
+                    title = imported.title,
+                    subtitle = imported.subtitle,
+                    summary = imported.summary,
+                    eraTag = imported.eraTag,
+                    traits = imported.traits,
+                    status = imported.status,
+                    canvasX = scaledX,
+                    canvasY = scaledY,
+                    colorHex = category.defaultHex,
+                    visualTraits = imported.visualTraits,
+                    speciesCode = imported.speciesCode,
+                    mediaRefs = serializedMedia
+                ).onSuccess { newId ->
+                    createdNodes++
+                    titleToNodeId[imported.title.trim().lowercase()] = newId
+                }.onFailure { err ->
+                    failedNodes++
+                    Log.e(TAG, "Failed to create imported node '${imported.title}'", err)
+                }
+            }
+
+            var createdLinks = 0
+            var failedLinks = 0
+
+            plan.linksToCreate.forEach { plannedLink ->
+                val sourceId = titleToNodeId[plannedLink.sourceTitle.trim().lowercase()]
+                val targetId = titleToNodeId[plannedLink.targetTitle.trim().lowercase()]
+                if (sourceId.isNullOrBlank() || targetId.isNullOrBlank() || sourceId == targetId) {
+                    return@forEach
+                }
+                repository.createLink(
+                    worldName = activeWorld,
+                    sourceNodeId = sourceId,
+                    targetNodeId = targetId,
+                    relationLabel = plannedLink.relationLabel,
+                    relationType = plannedLink.relationType,
+                    notes = plannedLink.notes
+                ).onSuccess {
+                    createdLinks++
+                }.onFailure { err ->
+                    failedLinks++
+                    Log.e(
+                        TAG,
+                        "Failed to create imported link '${plannedLink.sourceTitle}' -> '${plannedLink.targetTitle}'",
+                        err
+                    )
+                }
+            }
+
+            val totalCommittedNodes = createdNodes + updatedNodes
+            val summary = buildString {
+                append("Imported $totalCommittedNodes node")
+                if (totalCommittedNodes != 1) append("s")
+                append(" ($createdNodes new, $updatedNodes merged), $createdLinks link")
+                if (createdLinks != 1) append("s")
+                if (savedImages > 0) {
+                    append(", $savedImages embedded image")
+                    if (savedImages != 1) append("s")
+                }
+                if (plan.skippedDuplicateLinks > 0) {
+                    append(" • ${plan.skippedDuplicateLinks} duplicate link")
+                    if (plan.skippedDuplicateLinks != 1) append("s")
+                    append(" skipped")
+                }
+                val totalFailures = failedNodes + failedLinks + failedImages
+                if (totalFailures > 0) {
+                    append(" ($totalFailures failed — check logs)")
+                }
+            }
+
+            _bannerMessage.value = summary
+            onComplete(summary)
         }
     }
 
@@ -1516,7 +1683,7 @@ class LoreWeaverViewModel(
         viewModelScope.launch {
             _externalSourceHubState.value = ExternalSourceHubUiState.Working("Saving directly to ${_selectedWorld.value}...")
             val finalTitle = customTitle.trim().ifBlank { extract.sourceTitle }.take(100)
-            val finalSummary = extract.rawExtract.trim().take(2000)
+            val finalSummary = extract.rawExtract.trim().take(12000)
             val traitsText = buildString {
                 append("Source: ${extract.sourceProvider}")
                 if (extract.sourceUrl.isNotBlank() && !extract.sourceUrl.startsWith("local://")) {

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
@@ -72,6 +73,8 @@ import com.example.ui.theme.ConcordatEmerald
 import com.example.ui.theme.CrimsonRift
 import com.example.ui.theme.DeepTwilightSurface
 import com.example.ui.theme.ElevatedCodexCard
+import com.example.ui.theme.FoundryCardSurface
+import com.example.ui.theme.FoundryCyanAccent
 import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.MeridianCyan
 import com.example.ui.theme.MutedStarlight
@@ -211,6 +214,7 @@ fun SavedExternalLinksSidebarPanel(
     onOpenLinkInWebView: (SavedExternalLink) -> Unit,
     onSaveQuickLink: (url: String, customTitle: String) -> Unit,
     onOpenFullImporter: () -> Unit,
+    onOpenNotebookImport: () -> Unit = {},
     onJumpToNode: (LoreNode) -> Unit,
     onDeleteLinkNode: (LoreNode) -> Unit,
     onClose: () -> Unit,
@@ -353,6 +357,51 @@ fun SavedExternalLinksSidebarPanel(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
+                }
+            }
+
+            // Secondary Tools Entry: Gemini Notebook / Canvas Bulk Import (+ Images)
+            Surface(
+                color = FoundryCardSurface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, FoundryCyanAccent.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onOpenNotebookImport() }
+                    .testTag("sidebar_open_notebook_import_button")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = FoundryCyanAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Notebook / Canvas Import (+ Images)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = FoundryCyanAccent,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Lossless .md / JSON batch upsert + local plates",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MutedStarlight,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 

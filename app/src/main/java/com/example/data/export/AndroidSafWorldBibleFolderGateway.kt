@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
+import com.example.data.model.LoreMediaRefCodec
 
 /**
  * Android SAF implementation of [WorldBibleFolderGateway] built strictly on the platform's
@@ -86,6 +87,16 @@ class AndroidSafWorldBibleFolderGateway(
     override fun publishWorldBibleBundle(
         jsonContent: String,
         markdownContent: String
+    ): FolderPublishResult = publishWorldBibleBundleWithMedia(
+        jsonContent = jsonContent,
+        markdownContent = markdownContent,
+        mediaFiles = emptyMap()
+    )
+
+    override fun publishWorldBibleBundleWithMedia(
+        jsonContent: String,
+        markdownContent: String,
+        mediaFiles: Map<String, ByteArray>
     ): FolderPublishResult {
         val rawUri = prefs.getString(KEY_TREE_URI, null)?.takeIf { it.isNotBlank() }
             ?: return FolderPublishResult.Failure(
@@ -115,30 +126,59 @@ class AndroidSafWorldBibleFolderGateway(
             val treeDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
             val parentDocumentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocumentId)
 
-            writeOrReplaceDocument(
+            writeOrReplaceBytes(
                 treeUri = treeUri,
                 parentDocumentId = treeDocumentId,
                 parentDocumentUri = parentDocumentUri,
                 fileName = WorldBibleExporter.JSON_FILENAME,
                 mimeType = MIME_JSON,
-                content = jsonContent
+                payloadBytes = jsonContent.toByteArray(Charsets.UTF_8)
             )
 
-            writeOrReplaceDocument(
+            writeOrReplaceBytes(
                 treeUri = treeUri,
                 parentDocumentId = treeDocumentId,
                 parentDocumentUri = parentDocumentUri,
                 fileName = WorldBibleExporter.MARKDOWN_FILENAME,
                 mimeType = MIME_MARKDOWN,
-                content = markdownContent
+                payloadBytes = markdownContent.toByteArray(Charsets.UTF_8)
             )
+
+            val writtenPaths = mutableListOf(
+                WorldBibleExporter.JSON_FILENAME,
+                WorldBibleExporter.MARKDOWN_FILENAME
+            )
+
+            val validMediaEntries = mediaFiles.entries.mapNotNull { (rawName, bytes) ->
+                val safeName = LoreMediaRefCodec.sanitizeFilename(rawName)
+                if (safeName.isEmpty() || bytes.isEmpty()) null else safeName to bytes
+            }
+
+            if (validMediaEntries.isNotEmpty()) {
+                val mediaDirUri = findOrCreateChildDirectory(
+                    treeUri = treeUri,
+                    parentDocumentId = treeDocumentId,
+                    parentDocumentUri = parentDocumentUri,
+                    dirName = MEDIA_SUBFOLDER_NAME
+                )
+                val mediaDirDocId = DocumentsContract.getDocumentId(mediaDirUri)
+
+                for ((safeName, bytes) in validMediaEntries) {
+                    writeOrReplaceBytes(
+                        treeUri = treeUri,
+                        parentDocumentId = mediaDirDocId,
+                        parentDocumentUri = mediaDirUri,
+                        fileName = safeName,
+                        mimeType = inferImageMimeType(safeName),
+                        payloadBytes = bytes
+                    )
+                    writtenPaths.add("$MEDIA_SUBFOLDER_NAME/$safeName")
+                }
+            }
 
             FolderPublishResult.Success(
                 folderLabel = folderLabel,
-                writtenFiles = listOf(
-                    WorldBibleExporter.JSON_FILENAME,
-                    WorldBibleExporter.MARKDOWN_FILENAME
-                )
+                writtenFiles = writtenPaths
             )
         } catch (e: SecurityException) {
             Log.e(TAG, "SecurityException writing World-Bible bundle to $folderLabel", e)
@@ -153,13 +193,42 @@ class AndroidSafWorldBibleFolderGateway(
         }
     }
 
-    private fun writeOrReplaceDocument(
+    private fun findOrCreateChildDirectory(
+        treeUri: Uri,
+        parentDocumentId: String,
+        parentDocumentUri: Uri,
+        dirName: String
+    ): Uri {
+        val existingDirUri = findChildDocumentUri(treeUri, parentDocumentId, dirName)
+        if (existingDirUri != null) {
+            return existingDirUri
+        }
+        return DocumentsContract.createDocument(
+            appContext.contentResolver,
+            parentDocumentUri,
+            DocumentsContract.Document.MIME_TYPE_DIR,
+            dirName
+        ) ?: throw IllegalStateException("Document provider refused to create '$dirName/' subfolder.")
+    }
+
+    private fun inferImageMimeType(fileName: String): String {
+        val lower = fileName.lowercase()
+        return when {
+            lower.endsWith(".png") -> "image/png"
+            lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+            lower.endsWith(".webp") -> "image/webp"
+            lower.endsWith(".svg") -> "image/svg+xml"
+            else -> "application/octet-stream"
+        }
+    }
+
+    private fun writeOrReplaceBytes(
         treeUri: Uri,
         parentDocumentId: String,
         parentDocumentUri: Uri,
         fileName: String,
         mimeType: String,
-        content: String
+        payloadBytes: ByteArray
     ) {
         val existingDocUri = findChildDocumentUri(treeUri, parentDocumentId, fileName)
         val targetUri = existingDocUri
@@ -171,7 +240,6 @@ class AndroidSafWorldBibleFolderGateway(
             )
             ?: throw IllegalStateException("Document provider refused to create '$fileName'.")
 
-        val payloadBytes = content.toByteArray(Charsets.UTF_8)
         val stream = try {
             appContext.contentResolver.openOutputStream(targetUri, "wt")
         } catch (e: IllegalArgumentException) {
@@ -278,6 +346,7 @@ class AndroidSafWorldBibleFolderGateway(
         private const val KEY_FOLDER_LABEL = "mounted_export_folder_label"
         private const val MIME_JSON = "application/json"
         private const val MIME_MARKDOWN = "text/markdown"
+        private const val MEDIA_SUBFOLDER_NAME = "media"
         const val RECOMMENDED_FOLDER_PATH = "MPV_Ecosystem/Exports/"
     }
 }

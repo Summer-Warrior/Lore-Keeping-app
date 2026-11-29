@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android Network Security Config for LoreWeaver OmniAiHub.
+  Android XML does not support RFC-1918 CIDR wildcards (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16)
+  for local LAN llama.cpp / Ollama / LM Studio servers, so cleartext is permitted at the platform
+  transport layer ONLY while Kotlin `OmniEndpointValidator` strictly enforces:
+    1) `https://` ONLY for all 4 cloud AI providers (OpenRouter, Direct Gemini, Claude, OpenAI)
+    2) `http://` ONLY for loopback (127.0.0.1, localhost, ::1) and private RFC-1918 LAN IPs.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">openrouter.ai</domain>
+        <domain includeSubdomains="true">generativelanguage.googleapis.com</domain>
+        <domain includeSubdomains="true">api.anthropic.com</domain>
+        <domain includeSubdomains="true">api.openai.com</domain>
+        <domain includeSubdomains="true">googleapis.com</domain>
+        <domain includeSubdomains="true">firebaseapp.com</domain>
+    </domain-config>
+</network-security-config>

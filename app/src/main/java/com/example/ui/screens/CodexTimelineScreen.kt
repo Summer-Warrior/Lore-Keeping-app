@@ -70,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -80,10 +81,14 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.export.WorldBibleExporter
+import com.example.data.media.AndroidLocalMediaVault
 import com.example.data.model.LinkCategory
 import com.example.data.model.LoreLink
+import com.example.data.model.LoreMediaRef
 import com.example.data.model.LoreNode
 import com.example.data.model.NodeCategory
+import com.example.ui.components.LoreMediaPlateGallery
+import com.example.ui.components.LoreMediaZoomLightboxDialog
 import com.example.ui.components.SavedExternalLink
 import com.example.ui.components.SavedExternalLinksInlineSection
 import com.example.ui.components.categoryColor
@@ -98,6 +103,8 @@ import com.example.ui.theme.ConcordatEmerald
 import com.example.ui.theme.CrimsonRift
 import com.example.ui.theme.DeepTwilightSurface
 import com.example.ui.theme.ElevatedCodexCard
+import com.example.ui.theme.FoundryCardSurface
+import com.example.ui.theme.FoundryCyanAccent
 import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.MeridianCyan
 import com.example.ui.theme.MutedStarlight
@@ -125,7 +132,8 @@ fun CodexTimelineScreen(
     onOpenExternalSourceImport: () -> Unit = {},
     onOpenUrlInWebView: (title: String, url: String) -> Unit = { _, _ -> },
     onOpenLinksSidebar: () -> Unit = {},
-    onOpenPublishWorldBible: () -> Unit = {}
+    onOpenPublishWorldBible: () -> Unit = {},
+    onOpenNotebookImport: () -> Unit = {}
 ) {
     val nodeById = remember(nodes) { nodes.associateBy { it.id } }
 
@@ -210,7 +218,8 @@ fun CodexTimelineScreen(
             onOpenExternalSourceImport = onOpenExternalSourceImport,
             onOpenUrlInWebView = onOpenUrlInWebView,
             onOpenLinksSidebar = onOpenLinksSidebar,
-            onOpenPublishWorldBible = onOpenPublishWorldBible
+            onOpenPublishWorldBible = onOpenPublishWorldBible,
+            onOpenNotebookImport = onOpenNotebookImport
         )
     }
 }
@@ -235,7 +244,8 @@ private fun WikiEncyclopediaIndexView(
     onOpenExternalSourceImport: () -> Unit = {},
     onOpenUrlInWebView: (title: String, url: String) -> Unit = { _, _ -> },
     onOpenLinksSidebar: () -> Unit = {},
-    onOpenPublishWorldBible: () -> Unit = {}
+    onOpenPublishWorldBible: () -> Unit = {},
+    onOpenNotebookImport: () -> Unit = {}
 ) {
     val nodeById = remember(nodes) { nodes.associateBy { it.id } }
     val savedExternalLinks = remember(nodes) { extractSavedExternalLinks(nodes) }
@@ -412,6 +422,71 @@ private fun WikiEncyclopediaIndexView(
                         text = "Publish",
                         style = MaterialTheme.typography.labelMedium,
                         color = AstrolabeGold,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        // Gemini Notebook / Canvas Lossless Batch Import (+ Images) Card
+        Surface(
+            color = FoundryCardSurface,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, FoundryCyanAccent.copy(alpha = 0.6f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onOpenNotebookImport() }
+                .testTag("wiki_open_notebook_import_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(FoundryCyanAccent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = "Notebook and Canvas Import",
+                            tint = FoundryCyanAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Notebook / Canvas Import (+ Images)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ParchmentWhite,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Lossless Canvas .md, Google Docs embedded Base64 & JSON batch upsert",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MutedStarlight
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    color = FoundryCyanAccent.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, FoundryCyanAccent.copy(alpha = 0.65f))
+                ) {
+                    Text(
+                        text = "Batch",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FoundryCyanAccent,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
@@ -936,6 +1011,10 @@ private fun LoreWikiArticleReader(
     }
 
     var showTocExpanded by remember { mutableStateOf(true) }
+    val context = LocalContext.current
+    val mediaVault = remember(context) { AndroidLocalMediaVault(context) }
+    val articleMediaRefs = remember(articleNode.mediaRefs) { articleNode.parsedMediaRefs }
+    var zoomedMediaRef by remember(articleNode.id) { mutableStateOf<LoreMediaRef?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -1465,6 +1544,17 @@ private fun LoreWikiArticleReader(
             }
         }
 
+        // 5b. Textbook Figure Plates Gallery (Local Media Vault)
+        if (articleMediaRefs.isNotEmpty()) {
+            item {
+                LoreMediaPlateGallery(
+                    mediaRefs = articleMediaRefs,
+                    mediaVault = mediaVault,
+                    onZoomPlate = { zoomedMediaRef = it }
+                )
+            }
+        }
+
         // 6. Section 2: Canonical Attributes & Consistency Rules
         item {
             Card(
@@ -1758,6 +1848,15 @@ private fun LoreWikiArticleReader(
                 }
             }
         }
+    }
+
+    val activeZoomPlate = zoomedMediaRef
+    if (activeZoomPlate != null) {
+        LoreMediaZoomLightboxDialog(
+            mediaRef = activeZoomPlate,
+            mediaVault = mediaVault,
+            onDismiss = { zoomedMediaRef = null }
+        )
     }
 }
 

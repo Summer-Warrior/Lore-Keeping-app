@@ -62,7 +62,7 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'userId', 'worldName', 'nodeType', 'title', 'subtitle',
-               'summary', 'eraTag', 'traits', 'visualTraits', 'speciesCode', 'status',
+               'summary', 'eraTag', 'traits', 'visualTraits', 'speciesCode', 'mediaRefs', 'status',
                'canvasX', 'canvasY', 'colorHex', 'createdAt', 'updatedAt'
              ]) &&
              data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
@@ -71,11 +71,12 @@ service cloud.firestore {
              data.nodeType in ['CHARACTER', 'LOCATION', 'TIMELINE_EVENT', 'FACTION', 'ARTIFACT', 'UNIVERSAL_LAW', 'SPECIES', 'CULTURE', 'MAGIC_SYSTEM', 'MYTH_RELIGION', 'ECOSYSTEM', 'ECONOMY_RESOURCE'] &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              data.subtitle is string && data.subtitle.size() <= 140 &&
-             data.summary is string && data.summary.size() <= 2000 &&
+             data.summary is string && data.summary.size() <= 12000 &&
              data.eraTag is string && data.eraTag.size() <= 60 &&
              data.traits is string && data.traits.size() <= 600 &&
              (!('visualTraits' in data) || (data.visualTraits is string && data.visualTraits.size() <= 600)) &&
              (!('speciesCode' in data) || (data.speciesCode is string && data.speciesCode.size() <= 120)) &&
+             (!('mediaRefs' in data) || (data.mediaRefs is string && data.mediaRefs.size() <= 1600)) &&
              data.status is string && data.status.size() >= 1 && data.status.size() <= 60 &&
              data.canvasX is int && data.canvasX >= -10000 && data.canvasX <= 10000 &&
              data.canvasY is int && data.canvasY >= -10000 && data.canvasY <= 10000 &&
@@ -168,7 +169,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'worldName', 'nodeType', 'title', 'subtitle',
-                           'summary', 'eraTag', 'traits', 'visualTraits', 'speciesCode', 'status',
+                           'summary', 'eraTag', 'traits', 'visualTraits', 'speciesCode', 'mediaRefs', 'status',
                            'canvasX', 'canvasY', 'colorHex', 'updatedAt'
                          ]);
 

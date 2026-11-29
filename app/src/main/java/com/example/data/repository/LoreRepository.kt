@@ -110,6 +110,7 @@ class LoreRepository(
                     traits = o.optString("traits"),
                     visualTraits = o.optString("visualTraits", ""),
                     speciesCode = o.optString("speciesCode", ""),
+                    mediaRefs = o.optString("mediaRefs", ""),
                     status = o.optString("status", "Draft"),
                     canvasX = o.optLong("canvasX", 260L),
                     canvasY = o.optLong("canvasY", 220L),
@@ -154,6 +155,7 @@ class LoreRepository(
                     put("traits", n.traits)
                     put("visualTraits", n.visualTraits)
                     put("speciesCode", n.speciesCode)
+                    put("mediaRefs", n.mediaRefs)
                     put("status", n.status)
                     put("canvasX", n.canvasX)
                     put("canvasY", n.canvasY)
@@ -521,12 +523,16 @@ class LoreRepository(
         canvasY: Long,
         colorHex: String,
         visualTraits: String = "",
-        speciesCode: String = ""
+        speciesCode: String = "",
+        mediaRefs: String = ""
     ): Result<String> = runCatching {
         val uid = requireUserId()
         val normalizedSpecies = speciesCode.trim().let { raw ->
             if (raw.isEmpty()) "" else (com.example.data.model.SpeciesClassification.parse(raw)?.serialize() ?: raw).take(120)
         }
+        val normalizedMedia = com.example.data.model.LoreMediaRefCodec.serializeList(
+            com.example.data.model.LoreMediaRefCodec.parseList(mediaRefs)
+        ).take(com.example.data.model.LoreMediaRefCodec.MAX_SERIALIZED_LENGTH)
         if (offlineMode) {
             val validCategory = NodeCategory.fromString(nodeType)
             val newId = "local_${UUID.randomUUID().toString().take(12)}"
@@ -537,11 +543,12 @@ class LoreRepository(
                 nodeType = validCategory.name,
                 title = title.trim().ifBlank { "Unnamed Lore Entry" }.take(100),
                 subtitle = subtitle.trim().take(140),
-                summary = summary.trim().take(2000),
+                summary = summary.trim().take(12000),
                 eraTag = eraTag.trim().take(60),
                 traits = traits.trim().take(600),
                 visualTraits = visualTraits.trim().take(600),
                 speciesCode = normalizedSpecies,
+                mediaRefs = normalizedMedia,
                 status = status.trim().ifBlank { "Draft" }.take(60),
                 canvasX = canvasX.coerceIn(-9000L, 9000L),
                 canvasY = canvasY.coerceIn(-9000L, 9000L),
@@ -563,6 +570,7 @@ class LoreRepository(
             traits = traits,
             visualTraits = visualTraits,
             speciesCode = normalizedSpecies,
+            mediaRefs = normalizedMedia,
             status = status,
             canvasX = canvasX,
             canvasY = canvasY,

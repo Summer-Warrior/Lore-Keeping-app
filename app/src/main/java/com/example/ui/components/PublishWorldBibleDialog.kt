@@ -72,6 +72,7 @@ import com.example.ui.theme.CrimsonRift
 import com.example.ui.theme.DeepTwilightSurface
 import com.example.ui.theme.ElevatedCodexCard
 import com.example.ui.theme.GlassBorderSubtle
+import com.example.data.media.AndroidLocalMediaVault
 import com.example.ui.theme.MeridianCyan
 import com.example.ui.theme.MutedStarlight
 import com.example.ui.theme.ObsidianNight
@@ -117,6 +118,7 @@ fun PublishWorldBibleDialog(
 
     val androidSafGateway = remember(context) { AndroidSafWorldBibleFolderGateway(context) }
     val folderGateway: WorldBibleFolderGateway = customFolderGateway ?: androidSafGateway
+    val mediaVault = remember(context) { AndroidLocalMediaVault(context) }
 
     var selectedTab by remember { mutableStateOf(ExportFormatTab.WORLD_BIBLE_JSON) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
@@ -150,18 +152,46 @@ fun PublishWorldBibleDialog(
         if (isPublishingToFolder) return
         isPublishingToFolder = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                folderGateway.publishWorldBibleBundle(
+            val (result, missingMediaCount) = withContext(Dispatchers.IO) {
+                val referencedFilenames = nodes
+                    .flatMap { it.parsedMediaRefs }
+                    .map { it.filename }
+                    .distinct()
+                val mediaFiles = LinkedHashMap<String, ByteArray>()
+                var missing = 0
+                referencedFilenames.forEach { filename ->
+                    val bytes = mediaVault.readImageBytes(filename)
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        mediaFiles[filename] = bytes
+                    } else {
+                        missing++
+                    }
+                }
+                val publishResult = folderGateway.publishWorldBibleBundleWithMedia(
                     jsonContent = jsonExport,
-                    markdownContent = markdownExport
+                    markdownContent = markdownExport,
+                    mediaFiles = mediaFiles
                 )
+                publishResult to missing
             }
             isPublishingToFolder = false
             mountedFolderLabel = folderGateway.getMountedFolderLabel()
             when (result) {
                 is FolderPublishResult.Success -> {
-                    val files = result.writtenFiles.joinToString(" & ")
-                    val msg = "Published $files to ${result.folderLabel}."
+                    val mediaWritten = result.writtenFiles.count { it.startsWith("media/") }
+                    val coreFiles = result.writtenFiles.filterNot { it.startsWith("media/") }
+                    val msg = buildString {
+                        append("Published ${coreFiles.joinToString(" & ")}")
+                        if (mediaWritten > 0) {
+                            append(" + $mediaWritten media plate")
+                            if (mediaWritten != 1) append("s")
+                            append(" (media/)")
+                        }
+                        append(" to ${result.folderLabel}.")
+                        if (missingMediaCount > 0) {
+                            append(" ($missingMediaCount referenced plate(s) not yet in local vault)")
+                        }
+                    }
                     statusNotice = msg
                     isErrorNotice = false
                     onExportStatusMessage(msg)

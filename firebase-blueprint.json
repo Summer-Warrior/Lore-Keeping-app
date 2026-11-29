@@ -118,6 +118,18 @@
           "type": "string",
           "description": "Canon traits, motives, scientific constants, equations, or universal laws used for consistency verification."
         },
+        "visualTraits": {
+          "type": "string",
+          "description": "Optional pipe-separated visual appearance descriptors used for PixelForge art direction and wiki infoboxes (max 600 chars)."
+        },
+        "speciesCode": {
+          "type": "string",
+          "description": "Optional canonical 3-tier species crossover code (OFFICIAL:<dex>:<form>, FUSION:<headDex>/<bodyDex>, or FAKEMON:F-001+; max 120 chars)."
+        },
+        "mediaRefs": {
+          "type": "string",
+          "description": "Optional compact encoded references to local media plate files (zero Base64 binaries in Firestore; max 1600 chars)."
+        },
         "status": {
           "type": "string",
           "description": "Canon status (e.g., Canon, Active, Destroyed, Draft, Universal Axiom)."

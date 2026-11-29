@@ -66,24 +66,42 @@ import com.example.ui.theme.MutedStarlight
 import com.example.ui.theme.ObsidianNight
 import com.example.ui.theme.ParchmentWhite
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import com.example.data.media.AndroidLocalMediaVault
+import com.example.data.media.MediaSaveResult
+import com.example.data.model.LoreMediaRef
+import com.example.data.model.LoreMediaRefCodec
 import com.example.data.model.SpeciesClassification
 import com.example.data.model.SpeciesTierType
 import com.example.data.model.UniversalScienceDomain
 import com.example.data.repository.ExternalSourceKind
 import com.example.data.repository.RealWorldSourceExtract
+import com.example.ui.theme.FoundryBorderSubtle
+import com.example.ui.theme.FoundryCardSurface
+import com.example.ui.theme.FoundryCyanAccent
+import com.example.ui.theme.FoundryObsidianBg
 import com.example.ui.viewmodel.DialogRealWorldImportUiState
 import com.example.ui.viewmodel.NodeEntryCheckUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun NodeEditorDialog(
@@ -125,6 +143,7 @@ fun NodeEditorDialog(
         traits: String,
         visualTraits: String,
         speciesCode: String,
+        mediaRefs: String,
         status: String,
         colorHex: String,
         connectToNodeId: String?,
@@ -132,6 +151,10 @@ fun NodeEditorDialog(
         relationType: String
     ) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val mediaVault = remember(context) { AndroidLocalMediaVault(context) }
+
     val initialCat = NodeCategory.fromString(initialNode?.nodeType ?: NodeCategory.CHARACTER.name)
     val initialSpecies = remember(initialNode?.speciesCode) {
         initialNode?.parsedSpeciesClassification
@@ -149,6 +172,47 @@ fun NodeEditorDialog(
     var traits by remember { mutableStateOf(initialNode?.traits ?: "") }
     var visualTraits by remember { mutableStateOf(initialNode?.visualTraits ?: "") }
     var summary by remember { mutableStateOf(initialNode?.summary ?: "") }
+    var attachedMediaRefs by remember(initialNode?.id) {
+        mutableStateOf(initialNode?.parsedMediaRefs.orEmpty())
+    }
+    var mediaAttachNotice by remember { mutableStateOf<String?>(null) }
+
+    val attachImagePlateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val saveResult = withContext(Dispatchers.IO) {
+                mediaVault.importImageFromUri(uri)
+            }
+            when (saveResult) {
+                is MediaSaveResult.Saved -> {
+                    val defaultSlot = when (selectedCategory) {
+                        NodeCategory.CHARACTER -> "portrait"
+                        NodeCategory.SPECIES -> "anatomy_plate"
+                        NodeCategory.LOCATION -> "map"
+                        else -> "diagram"
+                    }
+                    val exists = attachedMediaRefs.any {
+                        it.filename.equals(saveResult.filename, ignoreCase = true)
+                    }
+                    if (!exists) {
+                        attachedMediaRefs = attachedMediaRefs + LoreMediaRef(
+                            slot = defaultSlot,
+                            filename = saveResult.filename,
+                            caption = ""
+                        )
+                    }
+                    mediaAttachNotice = "Attached '${saveResult.filename}' (${saveResult.byteCount / 1024} KB) to local vault."
+                }
+
+                is MediaSaveResult.Failure -> {
+                    Log.e("NodeEditorDialog", "Failed to attach local image plate: ${saveResult.reason}")
+                    mediaAttachNotice = saveResult.reason
+                }
+            }
+        }
+    }
 
     var selectedSpeciesTier by remember { mutableStateOf<SpeciesTierType?>(initialSpecies?.tier) }
     var officialDexText by remember {
@@ -1222,6 +1286,183 @@ fun NodeEditorDialog(
                         .testTag("node_summary_input")
                 )
 
+                // Attached Media Plates (Local Media Vault — zero Base64 in Firestore)
+                Surface(
+                    color = FoundryCardSurface,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, FoundryCyanAccent.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("node_attached_media_plates_section")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Image,
+                                    contentDescription = null,
+                                    tint = FoundryCyanAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "ATTACHED MEDIA PLATES (${attachedMediaRefs.size})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FoundryCyanAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { attachImagePlateLauncher.launch(arrayOf("image/*")) },
+                                border = BorderStroke(1.dp, FoundryCyanAccent),
+                                modifier = Modifier.testTag("node_attach_media_plate_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AddPhotoAlternate,
+                                    contentDescription = "Attach Local Image Plate",
+                                    tint = FoundryCyanAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Add Plate",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FoundryCyanAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        if (!mediaAttachNotice.isNullOrBlank()) {
+                            Text(
+                                text = mediaAttachNotice.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ConcordatEmerald
+                            )
+                        }
+
+                        if (attachedMediaRefs.isEmpty()) {
+                            Text(
+                                text = "Attach portraits, anatomy charts, or maps stored in local vault (exported alongside world_bible.json).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedStarlight
+                            )
+                        } else {
+                            attachedMediaRefs.forEachIndexed { idx, plate ->
+                                Surface(
+                                    color = FoundryObsidianBg,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, FoundryBorderSubtle),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = plate.filename,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = ParchmentWhite,
+                                                fontFamily = FontFamily.Monospace,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    attachedMediaRefs = attachedMediaRefs.filterIndexed { i, _ -> i != idx }
+                                                },
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .testTag("remove_media_plate_$idx")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.DeleteOutline,
+                                                    contentDescription = "Remove media plate ${plate.filename}",
+                                                    tint = CrimsonRift,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            listOf("portrait", "anatomy_plate", "map", "diagram", "reference").forEach { presetSlot ->
+                                                val isSelected = plate.slot.equals(presetSlot, ignoreCase = true)
+                                                Surface(
+                                                    color = if (isSelected) FoundryCyanAccent.copy(alpha = 0.22f) else FoundryCardSurface,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        if (isSelected) FoundryCyanAccent else FoundryBorderSubtle
+                                                    ),
+                                                    modifier = Modifier.clickable {
+                                                        attachedMediaRefs = attachedMediaRefs.mapIndexed { i, item ->
+                                                            if (i == idx) item.copy(slot = presetSlot) else item
+                                                        }
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = presetSlot,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isSelected) FoundryCyanAccent else MutedStarlight,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = plate.slot,
+                                                onValueChange = { updatedSlot ->
+                                                    attachedMediaRefs = attachedMediaRefs.mapIndexed { i, item ->
+                                                        if (i == idx) item.copy(slot = updatedSlot) else item
+                                                    }
+                                                },
+                                                label = { Text("Slot") },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(0.85f)
+                                            )
+                                            OutlinedTextField(
+                                                value = plate.caption,
+                                                onValueChange = { updatedCaption ->
+                                                    attachedMediaRefs = attachedMediaRefs.mapIndexed { i, item ->
+                                                        if (i == idx) item.copy(caption = updatedCaption) else item
+                                                    }
+                                                },
+                                                label = { Text("Caption") },
+                                                placeholder = { Text("Figure caption") },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1.35f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // AI Pre-Save Canon Consistency & Link Review Scanner
                 OutlinedButton(
                     onClick = {
@@ -1529,6 +1770,7 @@ fun NodeEditorDialog(
                             traits,
                             visualTraits,
                             resolvedSpecies?.serialize().orEmpty(),
+                            LoreMediaRefCodec.serializeList(attachedMediaRefs),
                             status,
                             selectedColorHex,
                             connectToNodeId,

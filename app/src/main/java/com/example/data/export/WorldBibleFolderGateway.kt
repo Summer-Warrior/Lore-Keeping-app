@@ -29,4 +29,10 @@ interface WorldBibleFolderGateway {
         jsonContent: String,
         markdownContent: String
     ): FolderPublishResult
+
+    fun publishWorldBibleBundleWithMedia(
+        jsonContent: String,
+        markdownContent: String,
+        mediaFiles: Map<String, ByteArray>
+    ): FolderPublishResult = publishWorldBibleBundle(jsonContent, markdownContent)
 }

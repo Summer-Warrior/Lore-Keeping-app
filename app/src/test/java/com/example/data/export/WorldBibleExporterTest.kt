@@ -414,4 +414,55 @@ class WorldBibleExporterTest {
         assertTrue(markdown.contains("- **Species Classification:** Fusion #006 / #150 (`FUSION:6/150`)"))
         assertTrue(markdown.contains("- **Species Classification:** Fakemon F-001 (`FAKEMON:F-001`)"))
     }
+
+    @Test
+    fun exportWorldBibleJsonAndMarkdown_emitMediaArrayAndMediaPlatesBlock() {
+        val encodedMedia = com.example.data.model.LoreMediaRefCodec.serializeList(
+            listOf(
+                com.example.data.model.LoreMediaRef(
+                    slot = "anatomy_diagram",
+                    filename = "cinder_moth_plate.png",
+                    caption = "Figure 1.1: Wing Anatomy",
+                    sourceUrl = "https://example.org/plates/moth"
+                )
+            )
+        )
+        val mediaNode = LoreNode(
+            id = "sp_media",
+            nodeType = NodeCategory.SPECIES.name,
+            title = "Cinder-Moth Leviathan",
+            summary = "Bioluminescent megafauna.",
+            mediaRefs = encodedMedia,
+            status = "Canon"
+        )
+        val plainNode = LoreNode(
+            id = "char_plain",
+            nodeType = NodeCategory.CHARACTER.name,
+            title = "Plain Archivist",
+            summary = "No media plates attached.",
+            status = "Canon"
+        )
+
+        val json = WorldBibleExporter.exportWorldBibleJson(
+            worldName = "Verdant Rift",
+            nodes = listOf(mediaNode, plainNode),
+            links = emptyList(),
+            publishedAtMillis = 1764136800000L
+        )
+        assertTrue(
+            json.contains(
+                """{"slot": "anatomy_diagram", "filename": "cinder_moth_plate.png", "relativePath": "media/cinder_moth_plate.png", "caption": "Figure 1.1: Wing Anatomy", "sourceUrl": "https://example.org/plates/moth"}"""
+            )
+        )
+        assertTrue(json.contains("\"media\": []"))
+
+        val markdown = WorldBibleExporter.exportNotebookMarkdown(
+            worldName = "Verdant Rift",
+            nodes = listOf(mediaNode, plainNode),
+            links = emptyList(),
+            publishedAtMillis = 1764136800000L
+        )
+        assertTrue(markdown.contains("**Media Plates:**"))
+        assertTrue(markdown.contains("- ![Figure 1.1: Wing Anatomy](media/cinder_moth_plate.png)"))
+    }
 }

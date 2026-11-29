@@ -2,6 +2,7 @@ package com.example.data.export
 
 import com.example.data.model.LinkCategory
 import com.example.data.model.LoreLink
+import com.example.data.model.LoreMediaRef
 import com.example.data.model.LoreNode
 import com.example.data.model.NodeCategory
 import com.example.data.model.SpeciesClassification
@@ -218,6 +219,7 @@ object WorldBibleExporter {
             val content = buildNodeContent(node)
             val species = node.parsedSpeciesClassification
             val canonicalSpeciesCode = species?.serialize() ?: node.speciesCode.trim()
+            val mediaRefs = node.parsedMediaRefs
 
             sb.appendLine("    {")
             sb.appendLine("""      "id": "${escapeJson(node.id)}",""")
@@ -235,6 +237,7 @@ object WorldBibleExporter {
             sb.appendLine("""      "visualTraits": ${formatJsonStringArray(visualTraits)},""")
             sb.appendLine("""      "speciesCode": "${escapeJson(canonicalSpeciesCode)}",""")
             sb.appendLine("""      "speciesClassification": ${formatSpeciesClassificationJson(species)},""")
+            sb.appendLine("""      "media": ${formatMediaRefsJson(mediaRefs)},""")
             sb.appendLine("""      "externalLinks": ${formatJsonStringArray(externalLinks)}""")
             sb.append("    }")
             if (idx < nodes.lastIndex) sb.appendLine(",") else sb.appendLine()
@@ -429,6 +432,16 @@ object WorldBibleExporter {
             appendLine(node.summary.trim())
         }
 
+        val mediaRefs = node.parsedMediaRefs
+        if (mediaRefs.isNotEmpty()) {
+            appendLine()
+            appendLine("**Media Plates:**")
+            mediaRefs.forEach { ref ->
+                val alt = ref.caption.trim().ifBlank { ref.filename }
+                appendLine("- ![$alt](media/${ref.filename})")
+            }
+        }
+
         val outgoing = allLinks.filter { it.sourceNodeId == node.id }
         if (outgoing.isNotEmpty()) {
             appendLine()
@@ -440,6 +453,17 @@ object WorldBibleExporter {
             }
         }
         appendLine()
+    }
+
+    private fun formatMediaRefsJson(refs: List<LoreMediaRef>): String {
+        if (refs.isEmpty()) return "[]"
+        return refs.joinToString(
+            prefix = "[",
+            postfix = "]",
+            separator = ", "
+        ) { ref ->
+            """{"slot": "${escapeJson(ref.slot)}", "filename": "${escapeJson(ref.filename)}", "relativePath": "media/${escapeJson(ref.filename)}", "caption": "${escapeJson(ref.caption)}", "sourceUrl": "${escapeJson(ref.sourceUrl)}"}"""
+        }
     }
 
     private fun formatSpeciesClassificationJson(species: SpeciesClassification?): String = when (species) {

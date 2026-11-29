@@ -394,6 +394,83 @@ class LoreRepositoryRuleTest : FirestoreEmulatorTestBase() {
         )
     }
 
+    @Test
+    fun createAndUpdateNodeWithMediaRefsAndLongTextbookSummary_succeeds() = runBlocking {
+        val aliceUid = signInTestUser(ALICE_EMAIL)
+        val repository = LoreRepository(firestore, auth)
+
+        val initialMedia = com.example.data.model.LoreMediaRefCodec.serializeList(
+            listOf(
+                com.example.data.model.LoreMediaRef(
+                    slot = "plate_anatomy",
+                    filename = "cinder_moth_anatomy.png",
+                    caption = "Figure 1.1: Copper Scale Matrix"
+                )
+            )
+        )
+        val longTextbookSummary = buildString {
+            repeat(60) { idx ->
+                append("Section ${idx + 1}: Detailed textbook anatomical analysis of bioluminescent thermoregulation across high-altitude strata.\n")
+            }
+        }
+        assertTrue("Expected textbook summary > 2500 chars", longTextbookSummary.length > 2500)
+
+        val nodeId = withTimeout(DEFAULT_TIMEOUT_MS) {
+            repository.createNode(
+                worldName = "Verdant Rift",
+                nodeType = NodeCategory.SPECIES.name,
+                title = "Cinder-Moth Leviathan",
+                subtitle = "Stratospheric Megafauna",
+                summary = longTextbookSummary,
+                eraTag = "All Eras",
+                traits = "Copper-scale thermoregulation",
+                status = "Canon",
+                canvasX = 180L,
+                canvasY = 240L,
+                colorHex = "#A3E635",
+                visualTraits = "Six glowing ember wings",
+                speciesCode = "FAKEMON:F-001",
+                mediaRefs = initialMedia
+            ).getOrThrow()
+        }
+
+        val createdList = withTimeout(FLOW_TIMEOUT_MS) {
+            repository.observeNodes(aliceUid).first { list -> list.any { it.id == nodeId } }
+        }
+        val created = createdList.first { it.id == nodeId }
+        assertTrue(created.summary.length > 2500)
+        assertEquals(1, created.parsedMediaRefs.size)
+        assertEquals("cinder_moth_anatomy.png", created.parsedMediaRefs[0].filename)
+
+        val updatedMedia = com.example.data.model.LoreMediaRefCodec.serializeList(
+            created.parsedMediaRefs + com.example.data.model.LoreMediaRef(
+                slot = "migration_map",
+                filename = "monsoon_migration_map.webp",
+                caption = "Figure 1.2: Monsoon Corridor"
+            )
+        )
+        val updatedSummary = longTextbookSummary + "\nAppendix: Additional migration telemetry tables."
+        val updateRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+            repository.updateNode(
+                created.copy(
+                    summary = updatedSummary,
+                    mediaRefs = updatedMedia
+                )
+            )
+        }
+        assertTrue(updateRes.isSuccess)
+
+        val updatedList = withTimeout(FLOW_TIMEOUT_MS) {
+            repository.observeNodes(aliceUid).first { list ->
+                list.any { it.id == nodeId && it.parsedMediaRefs.size == 2 }
+            }
+        }
+        val updated = updatedList.first { it.id == nodeId }
+        assertEquals(2, updated.parsedMediaRefs.size)
+        assertEquals("monsoon_migration_map.webp", updated.parsedMediaRefs[1].filename)
+        assertTrue(updated.summary.contains("Appendix: Additional migration telemetry tables."))
+    }
+
     private companion object {
         const val ALICE_EMAIL = "alice_lore@test.com"
         const val BOB_EMAIL = "bob_lore@test.com"

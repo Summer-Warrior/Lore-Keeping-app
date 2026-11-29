@@ -207,6 +207,7 @@ data class LoreNode(
     val traits: String = "",
     val visualTraits: String = "",
     val speciesCode: String = "",
+    val mediaRefs: String = "",
     val status: String = "Canon",
     val canvasX: Long = 260L,
     val canvasY: Long = 220L,
@@ -230,11 +231,17 @@ data class LoreNode(
     val parsedSpeciesClassification: SpeciesClassification?
         get() = SpeciesClassification.parse(speciesCode)
 
+    val parsedMediaRefs: List<LoreMediaRef>
+        get() = LoreMediaRefCodec.parseList(mediaRefs)
+
     private fun normalizedSpeciesCodeForStorage(): String {
         val trimmed = speciesCode.trim()
         if (trimmed.isEmpty()) return ""
         return (SpeciesClassification.parse(trimmed)?.serialize() ?: trimmed).take(120)
     }
+
+    private fun normalizedMediaRefsForStorage(): String =
+        LoreMediaRefCodec.serializeList(parsedMediaRefs).take(LoreMediaRefCodec.MAX_SERIALIZED_LENGTH)
 
     fun toFirestoreCreatePayload(ownerUid: String): Map<String, Any> {
         val validCategory = NodeCategory.fromString(nodeType)
@@ -244,11 +251,12 @@ data class LoreNode(
             "nodeType" to validCategory.name,
             "title" to title.trim().ifBlank { "Unnamed Lore Entry" }.take(100),
             "subtitle" to subtitle.trim().take(140),
-            "summary" to summary.trim().take(2000),
+            "summary" to summary.trim().take(12000),
             "eraTag" to eraTag.trim().take(60),
             "traits" to traits.trim().take(600),
             "visualTraits" to visualTraits.trim().take(600),
             "speciesCode" to normalizedSpeciesCodeForStorage(),
+            "mediaRefs" to normalizedMediaRefsForStorage(),
             "status" to status.trim().ifBlank { "Canon" }.take(60),
             "canvasX" to canvasX.coerceIn(-9000L, 9000L),
             "canvasY" to canvasY.coerceIn(-9000L, 9000L),
@@ -265,11 +273,12 @@ data class LoreNode(
             "nodeType" to validCategory.name,
             "title" to title.trim().ifBlank { "Unnamed Lore Entry" }.take(100),
             "subtitle" to subtitle.trim().take(140),
-            "summary" to summary.trim().take(2000),
+            "summary" to summary.trim().take(12000),
             "eraTag" to eraTag.trim().take(60),
             "traits" to traits.trim().take(600),
             "visualTraits" to visualTraits.trim().take(600),
             "speciesCode" to normalizedSpeciesCodeForStorage(),
+            "mediaRefs" to normalizedMediaRefsForStorage(),
             "status" to status.trim().ifBlank { "Canon" }.take(60),
             "canvasX" to canvasX.coerceIn(-9000L, 9000L),
             "canvasY" to canvasY.coerceIn(-9000L, 9000L),

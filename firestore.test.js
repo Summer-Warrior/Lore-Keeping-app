@@ -547,5 +547,82 @@ test("LoreNode supports optional visualTraits and 3-tier speciesCode while keepi
   );
 });
 
+test("LoreNode supports 12000-char textbook summaries and optional mediaRefs up to 1600 chars", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const now = new Date();
+  const nodesCol = aliceDb.collection("users").doc(ALICE_UID).collection("nodes");
+
+  const textbookRef = nodesCol.doc("node_textbook_media");
+  await assertSucceeds(
+    textbookRef.set({
+      userId: ALICE_UID,
+      worldName: "Verdant Rift",
+      nodeType: "SPECIES",
+      title: "Textbook Entry",
+      subtitle: "Deep Ecology",
+      summary: "A".repeat(12000),
+      eraTag: "All Eras",
+      traits: "Thermal wings",
+      visualTraits: "Iridescent scales",
+      speciesCode: "FAKEMON:F-001",
+      mediaRefs: "s=anatomy;f=plate_01.png;c=Figure%201.1",
+      status: "Canon",
+      canvasX: 150,
+      canvasY: 180,
+      colorHex: "#A3E635",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    textbookRef.update({
+      mediaRefs: "s=anatomy;f=plate_01.png|s=map;f=plate_02.webp",
+      updatedAt: new Date(),
+    })
+  );
+
+  // Oversized summary (>12000 chars) fails
+  await assertFails(
+    nodesCol.doc("node_too_long_summary").set({
+      userId: ALICE_UID,
+      worldName: "Verdant Rift",
+      nodeType: "SPECIES",
+      title: "Oversized Summary",
+      subtitle: "",
+      summary: "A".repeat(12001),
+      eraTag: "",
+      traits: "",
+      status: "Canon",
+      canvasX: 100,
+      canvasY: 100,
+      colorHex: "#A3E635",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Oversized mediaRefs (>1600 chars) fails
+  await assertFails(
+    nodesCol.doc("node_too_long_media").set({
+      userId: ALICE_UID,
+      worldName: "Verdant Rift",
+      nodeType: "SPECIES",
+      title: "Oversized Media",
+      subtitle: "",
+      summary: "Valid summary",
+      eraTag: "",
+      traits: "",
+      mediaRefs: "M".repeat(1601),
+      status: "Canon",
+      canvasX: 100,
+      canvasY: 100,
+      colorHex: "#A3E635",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
 
 
