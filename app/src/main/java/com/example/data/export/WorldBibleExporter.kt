@@ -4,12 +4,15 @@ import com.example.data.model.LinkCategory
 import com.example.data.model.LoreLink
 import com.example.data.model.LoreNode
 import com.example.data.model.NodeCategory
+import com.example.data.model.SpeciesClassification
 
 /**
  * Pure-Kotlin exporter that converts LoreWeaver workspace nodes, links, universal laws,
  * and character records into:
- * 1) `world_bible.json` — Read-only JSON bundle for Nexus Master Hub / User Wiki Viewer.
+ * 1) `world_bible.json` — Read-only JSON bundle standardized for Nexus Master Hub & PixelForge.
  * 2) `MPV_01_LORE_AND_WIKI.md` — Structured Markdown grouped by category for Gemini Notebook / Google Docs sync.
+ *
+ * Intentionally free of `android.*` imports for Compose Multiplatform portability.
  */
 object WorldBibleExporter {
 
@@ -19,6 +22,124 @@ object WorldBibleExporter {
     const val MARKDOWN_FILENAME = "MPV_01_LORE_AND_WIKI.md"
 
     private val URL_REGEX = Regex("""https?://[^\s|"'<>)\]]+""", RegexOption.IGNORE_CASE)
+
+    private val METADATA_TRAIT_PREFIXES = listOf(
+        "source:",
+        "link:",
+        "prompt type:",
+        "tied to:"
+    )
+
+    private val VISUAL_TRAIT_PREFIXES = listOf(
+        "visual:",
+        "appearance:",
+        "look:",
+        "design:",
+        "color:",
+        "form:"
+    )
+
+    private val VISUAL_FALLBACK_CATEGORIES = setOf(
+        NodeCategory.CHARACTER,
+        NodeCategory.SPECIES,
+        NodeCategory.LOCATION,
+        NodeCategory.ARTIFACT,
+        NodeCategory.ECOSYSTEM
+    )
+
+    /**
+     * Deterministically maps all 12 [NodeCategory] values into the 6 canonical downstream buckets
+     * expected by Nexus Master Hub and PixelForge.
+     */
+    fun mapCategoryToExportType(category: NodeCategory): String = when (category) {
+        NodeCategory.CHARACTER -> "characters"
+        NodeCategory.FACTION,
+        NodeCategory.CULTURE -> "factions"
+        NodeCategory.LOCATION,
+        NodeCategory.ECOSYSTEM -> "locations"
+        NodeCategory.SPECIES -> "species"
+        NodeCategory.ARTIFACT,
+        NodeCategory.ECONOMY_RESOURCE -> "items"
+        NodeCategory.TIMELINE_EVENT,
+        NodeCategory.UNIVERSAL_LAW,
+        NodeCategory.MAGIC_SYSTEM,
+        NodeCategory.MYTH_RELIGION -> "lore"
+    }
+
+    /**
+     * Extracts clean, deduplicated visual descriptors from a node:
+     * 1. Prioritizes the dedicated [LoreNode.visualTraits] field first (cleaned of metadata/URL tokens,
+     *    stripping any redundant visual prefixes).
+     * 2. Merges any traits with explicit visual prefixes (`Visual:`, `Appearance:`, `Look:`, `Design:`,
+     *    `Color:`, `Form:`) from [LoreNode.traits], deduplicating case-insensitively while preserving order.
+     * 3. If both dedicated visual traits and explicit visual-prefixed traits are empty, falls back to
+     *    cleaned non-metadata traits ONLY for visual categories (`CHARACTER`, `SPECIES`, `LOCATION`,
+     *    `ARTIFACT`, `ECOSYSTEM`); returns an empty list for abstract categories unless explicit visual
+     *    traits exist.
+     */
+    fun extractVisualTraits(node: LoreNode): List<String> {
+        fun isCleanToken(token: String): Boolean =
+            token.isNotEmpty() &&
+                METADATA_TRAIT_PREFIXES.none { prefix -> token.startsWith(prefix, ignoreCase = true) } &&
+                !token.contains("http://", ignoreCase = true) &&
+                !token.contains("https://", ignoreCase = true)
+
+        fun stripVisualPrefixIfAny(token: String): String {
+            val matchedPrefix = VISUAL_TRAIT_PREFIXES.firstOrNull { prefix ->
+                token.startsWith(prefix, ignoreCase = true)
+            }
+            return if (matchedPrefix != null) token.substring(matchedPrefix.length).trim() else token
+        }
+
+        val combinedVisual = ArrayList<String>()
+        val seenLower = HashSet<String>()
+
+        // 1. Dedicated visualTraits field always takes first priority
+        for (rawToken in node.parsedVisualTraitsList) {
+            val token = rawToken.trim()
+            if (!isCleanToken(token)) continue
+            val normalized = stripVisualPrefixIfAny(token)
+            if (normalized.isNotEmpty() && seenLower.add(normalized.lowercase())) {
+                combinedVisual.add(normalized)
+            }
+        }
+
+        val cleanedTraits = node.parsedTraitsList
+            .map { it.trim() }
+            .filter(::isCleanToken)
+
+        // 2. Merge explicit visual-prefixed traits from general traits
+        for (token in cleanedTraits) {
+            val matchedPrefix = VISUAL_TRAIT_PREFIXES.firstOrNull { prefix ->
+                token.startsWith(prefix, ignoreCase = true)
+            }
+            if (matchedPrefix != null) {
+                val stripped = token.substring(matchedPrefix.length).trim()
+                if (stripped.isNotEmpty() && seenLower.add(stripped.lowercase())) {
+                    combinedVisual.add(stripped)
+                }
+            }
+        }
+
+        if (combinedVisual.isNotEmpty()) {
+            return combinedVisual
+        }
+
+        if (node.category !in VISUAL_FALLBACK_CATEGORIES) {
+            return emptyList()
+        }
+
+        val fallback = ArrayList<String>()
+        for (token in cleanedTraits) {
+            val isBareVisualPrefix = VISUAL_TRAIT_PREFIXES.any { prefix ->
+                token.equals(prefix, ignoreCase = true)
+            }
+            if (!isBareVisualPrefix && seenLower.add(token.lowercase())) {
+                fallback.add(token)
+            }
+        }
+        return fallback
+    }
 
     fun extractExternalLinks(node: LoreNode): List<String> {
         val sources = listOf(node.summary, node.traits, node.subtitle)
@@ -63,7 +184,8 @@ object WorldBibleExporter {
     }.trim()
 
     /**
-     * Generates `world_bible.json` with exact schema fields required by Nexus Master Hub.
+     * Generates `world_bible.json` with backward-compatible keys plus standardized downstream
+     * fields (`name`, `type`, `subtitle`, `eraTag`, `status`, `visualTraits`).
      */
     fun exportWorldBibleJson(
         worldName: String,
@@ -84,19 +206,35 @@ object WorldBibleExporter {
         sb.appendLine("""  "nodes": [""")
         nodes.forEachIndexed { idx, node ->
             val category = NodeCategory.fromString(node.nodeType)
+            val exportType = mapCategoryToExportType(category)
+            val trimmedTitle = node.title.trim()
+            val trimmedSubtitle = node.subtitle.trim()
+            val trimmedEraTag = node.eraTag.trim()
+            val trimmedStatus = node.status.trim()
             val tags = buildNodeTags(node)
             val traits = node.parsedTraitsList
+            val visualTraits = extractVisualTraits(node)
             val externalLinks = extractExternalLinks(node)
             val content = buildNodeContent(node)
+            val species = node.parsedSpeciesClassification
+            val canonicalSpeciesCode = species?.serialize() ?: node.speciesCode.trim()
 
             sb.appendLine("    {")
             sb.appendLine("""      "id": "${escapeJson(node.id)}",""")
-            sb.appendLine("""      "title": "${escapeJson(node.title.trim())}",""")
+            sb.appendLine("""      "name": "${escapeJson(trimmedTitle)}",""")
+            sb.appendLine("""      "title": "${escapeJson(trimmedTitle)}",""")
+            sb.appendLine("""      "type": "${escapeJson(exportType)}",""")
             sb.appendLine("""      "category": "${escapeJson(category.name)}",""")
+            sb.appendLine("""      "subtitle": "${escapeJson(trimmedSubtitle)}",""")
+            sb.appendLine("""      "eraTag": "${escapeJson(trimmedEraTag)}",""")
+            sb.appendLine("""      "status": "${escapeJson(trimmedStatus)}",""")
             sb.appendLine("""      "summary": "${escapeJson(node.summary.trim())}",""")
             sb.appendLine("""      "content": "${escapeJson(content)}",""")
             sb.appendLine("""      "tags": ${formatJsonStringArray(tags)},""")
             sb.appendLine("""      "traits": ${formatJsonStringArray(traits)},""")
+            sb.appendLine("""      "visualTraits": ${formatJsonStringArray(visualTraits)},""")
+            sb.appendLine("""      "speciesCode": "${escapeJson(canonicalSpeciesCode)}",""")
+            sb.appendLine("""      "speciesClassification": ${formatSpeciesClassificationJson(species)},""")
             sb.appendLine("""      "externalLinks": ${formatJsonStringArray(externalLinks)}""")
             sb.append("    }")
             if (idx < nodes.lastIndex) sb.appendLine(",") else sb.appendLine()
@@ -266,9 +404,19 @@ object WorldBibleExporter {
         }
         appendLine("- ${metaParts.joinToString(" | ")}")
 
+        val species = node.parsedSpeciesClassification
+        if (species != null) {
+            appendLine("- **Species Classification:** ${species.displayBadge()} (`${species.serialize()}`)")
+        }
+
         val traits = node.parsedTraitsList
         if (traits.isNotEmpty()) {
             appendLine("- **Traits:** ${traits.joinToString(", ")}")
+        }
+
+        val visualTraits = extractVisualTraits(node)
+        if (visualTraits.isNotEmpty()) {
+            appendLine("- **Visual Traits:** ${visualTraits.joinToString(", ")}")
         }
 
         val externalLinks = extractExternalLinks(node)
@@ -292,6 +440,16 @@ object WorldBibleExporter {
             }
         }
         appendLine()
+    }
+
+    private fun formatSpeciesClassificationJson(species: SpeciesClassification?): String = when (species) {
+        null -> "null"
+        is SpeciesClassification.Official ->
+            """{"tier": "${species.tier.name}", "dex": ${species.dex}, "form": "${escapeJson(species.normalizedForm)}", "canonicalCode": "${escapeJson(species.serialize())}", "displayBadge": "${escapeJson(species.displayBadge())}"}"""
+        is SpeciesClassification.Fusion ->
+            """{"tier": "${species.tier.name}", "headDex": ${species.headDex}, "bodyDex": ${species.bodyDex}, "canonicalCode": "${escapeJson(species.serialize())}", "displayBadge": "${escapeJson(species.displayBadge())}"}"""
+        is SpeciesClassification.UniqueFakemon ->
+            """{"tier": "${species.tier.name}", "code": "${escapeJson(species.normalizedCode)}", "canonicalCode": "${escapeJson(species.serialize())}", "displayBadge": "${escapeJson(species.displayBadge())}"}"""
     }
 
     private fun formatJsonStringArray(values: List<String>): String {

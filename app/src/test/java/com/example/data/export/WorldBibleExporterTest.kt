@@ -4,6 +4,7 @@ import com.example.data.model.LinkCategory
 import com.example.data.model.LoreLink
 import com.example.data.model.LoreNode
 import com.example.data.model.NodeCategory
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -108,7 +109,117 @@ class WorldBibleExporterTest {
     )
 
     @Test
-    fun exportWorldBibleJson_containsRequiredSchemaFieldsNodesLinksAndEscaping() {
+    fun mapCategoryToExportType_mapsAll12NodeCategoriesDeterministically() {
+        val expectedMappings = mapOf(
+            NodeCategory.CHARACTER to "characters",
+            NodeCategory.FACTION to "factions",
+            NodeCategory.CULTURE to "factions",
+            NodeCategory.LOCATION to "locations",
+            NodeCategory.ECOSYSTEM to "locations",
+            NodeCategory.SPECIES to "species",
+            NodeCategory.ARTIFACT to "items",
+            NodeCategory.ECONOMY_RESOURCE to "items",
+            NodeCategory.TIMELINE_EVENT to "lore",
+            NodeCategory.UNIVERSAL_LAW to "lore",
+            NodeCategory.MAGIC_SYSTEM to "lore",
+            NodeCategory.MYTH_RELIGION to "lore"
+        )
+
+        assertEquals(NodeCategory.entries.size, expectedMappings.size)
+        for (category in NodeCategory.entries) {
+            assertEquals(
+                "Unexpected export bucket for $category",
+                expectedMappings[category],
+                WorldBibleExporter.mapCategoryToExportType(category)
+            )
+        }
+    }
+
+    @Test
+    fun extractVisualTraits_prioritizesExplicitPrefixesFiltersMetadataAndDeduplicates() {
+        val characterWithExplicit = LoreNode(
+            id = "c_explicit",
+            nodeType = NodeCategory.CHARACTER.name,
+            title = "Vex",
+            traits = "Source: Personal Wiki | Link: https://example.org/vex | Prompt Type: Portrait | Tied To: Spire | " +
+                "Stoic voice | Visual: Silver astrolabe cloak | appearance: glowing amber eyes | " +
+                "COLOR: silver astrolabe cloak | Design: Brass gauntlet | Look: Scarred brow | Form: Tall silhouette | " +
+                "http://legacy.invalid/ref"
+        )
+
+        assertEquals(
+            listOf(
+                "Silver astrolabe cloak",
+                "glowing amber eyes",
+                "Brass gauntlet",
+                "Scarred brow",
+                "Tall silhouette"
+            ),
+            WorldBibleExporter.extractVisualTraits(characterWithExplicit)
+        )
+    }
+
+    @Test
+    fun extractVisualTraits_fallsBackOnlyForVisualCategoriesUnlessExplicitPrefixPresent() {
+        val visualCategories = listOf(
+            NodeCategory.CHARACTER,
+            NodeCategory.SPECIES,
+            NodeCategory.LOCATION,
+            NodeCategory.ARTIFACT,
+            NodeCategory.ECOSYSTEM
+        )
+        for (cat in visualCategories) {
+            val node = LoreNode(
+                id = "vis_${cat.name}",
+                nodeType = cat.name,
+                title = "Sample ${cat.label}",
+                traits = "Source: Notes | Crystalline edge | crystalline edge | https://example.com | Bioluminescent"
+            )
+            assertEquals(
+                "Expected cleaned fallback traits for $cat",
+                listOf("Crystalline edge", "Bioluminescent"),
+                WorldBibleExporter.extractVisualTraits(node)
+            )
+        }
+
+        val abstractCategories = listOf(
+            NodeCategory.UNIVERSAL_LAW,
+            NodeCategory.TIMELINE_EVENT,
+            NodeCategory.MAGIC_SYSTEM,
+            NodeCategory.MYTH_RELIGION,
+            NodeCategory.FACTION,
+            NodeCategory.CULTURE,
+            NodeCategory.ECONOMY_RESOURCE
+        )
+        for (cat in abstractCategories) {
+            val abstractWithoutPrefix = LoreNode(
+                id = "abs_${cat.name}",
+                nodeType = cat.name,
+                title = "Abstract ${cat.label}",
+                traits = "Ancient doctrine | High tariff | Irreversible"
+            )
+            assertEquals(
+                "Expected empty visualTraits fallback for abstract category $cat",
+                emptyList<String>(),
+                WorldBibleExporter.extractVisualTraits(abstractWithoutPrefix)
+            )
+
+            val abstractWithExplicitPrefix = LoreNode(
+                id = "abs_vis_${cat.name}",
+                nodeType = cat.name,
+                title = "Styled ${cat.label}",
+                traits = "Mercantile | Color: Crimson & Gold banners | Design: Fractured sigil"
+            )
+            assertEquals(
+                "Expected explicit visual traits even for abstract category $cat",
+                listOf("Crimson & Gold banners", "Fractured sigil"),
+                WorldBibleExporter.extractVisualTraits(abstractWithExplicitPrefix)
+            )
+        }
+    }
+
+    @Test
+    fun exportWorldBibleJson_preservesLegacyKeysAndAddsStandardizedFields() {
         val timestamp = 1764136800000L
         val json = WorldBibleExporter.exportWorldBibleJson(
             worldName = "Shattered Crown",
@@ -123,7 +234,7 @@ class WorldBibleExporterTest {
         assertTrue(json.contains("\"publishedAtMillis\": $timestamp"))
         assertTrue(json.contains("\"readOnlyForUsers\": true"))
 
-        // Node structure fields (id, title, category, summary, content, tags, traits, externalLinks)
+        // Backward-compatible legacy node fields
         assertTrue(json.contains("\"id\": \"char_1\""))
         assertTrue(json.contains("\"title\": \"Lyra Vance\""))
         assertTrue(json.contains("\"category\": \"CHARACTER\""))
@@ -133,6 +244,24 @@ class WorldBibleExporterTest {
         assertTrue(json.contains("\"traits\": [\"Eidetic Memory\", \"Void-Touched\", \"Strategist\"]"))
         assertTrue(json.contains("\"externalLinks\": [\"https://example.org/wiki/lyra\"]"))
         assertTrue(json.contains("\"externalLinks\": [\"https://docs.google.com/document/d/demo-spire\"]"))
+
+        // Standardized additive downstream fields
+        assertTrue(json.contains("\"name\": \"Lyra Vance\""))
+        assertTrue(json.contains("\"type\": \"characters\""))
+        assertTrue(json.contains("\"subtitle\": \"Archivist of the Rift\""))
+        assertTrue(json.contains("\"eraTag\": \"Third Eclipse\""))
+        assertTrue(json.contains("\"status\": \"Canon\""))
+        assertTrue(json.contains("\"visualTraits\": [\"Eidetic Memory\", \"Void-Touched\", \"Strategist\"]"))
+
+        // Verify abstract node gets standardized type and empty visualTraits
+        assertTrue(json.contains("\"name\": \"Law of Entropy Debt\""))
+        assertTrue(json.contains("\"type\": \"lore\""))
+        assertTrue(json.contains("\"visualTraits\": []"))
+
+        // Verify species, faction, and location buckets
+        assertTrue(json.contains("\"type\": \"species\""))
+        assertTrue(json.contains("\"type\": \"factions\""))
+        assertTrue(json.contains("\"type\": \"locations\""))
 
         // JSON escaping for quotes and newlines inside summary
         assertTrue(json.contains("\\\"Obsidian Codex\\\""))
@@ -150,7 +279,7 @@ class WorldBibleExporterTest {
     }
 
     @Test
-    fun exportNotebookMarkdown_outputsStructuredH1H2H3HeadingsByCategory() {
+    fun exportNotebookMarkdown_outputsStructuredHeadingsAndVisualTraitsBullet() {
         val timestamp = 1764136800000L
         val markdown = WorldBibleExporter.exportNotebookMarkdown(
             worldName = "Shattered Crown",
@@ -187,13 +316,102 @@ class WorldBibleExporterTest {
         assertTrue(markdown.contains("### Siege of the Spire"))
         assertTrue(markdown.contains("### Linked Relationships Index"))
 
-        // Verify characters appear before species and laws appear before timeline
-        assertTrue(markdown.indexOf("### Lyra Vance") < markdown.indexOf("## Species"))
-        assertTrue(markdown.indexOf("### Law of Entropy Debt") < markdown.indexOf("## Timeline & Relationships"))
+        // Visual Traits bullet appears right under Traits for visual categories
+        val lyraTraitsLine = "- **Traits:** Eidetic Memory, Void-Touched, Strategist"
+        val lyraVisualLine = "- **Visual Traits:** Eidetic Memory, Void-Touched, Strategist"
+        assertTrue(markdown.contains("$lyraTraitsLine\n$lyraVisualLine"))
+
+        // Abstract Law node without visual prefix should NOT emit a Visual Traits line
+        val lawSectionStart = markdown.indexOf("### Law of Entropy Debt")
+        val lawSectionEnd = markdown.indexOf("## Timeline & Relationships")
+        val lawSection = markdown.substring(lawSectionStart, lawSectionEnd)
+        assertTrue(lawSection.contains("- **Traits:** Irreversible, Thermodynamic"))
+        assertFalse(lawSection.contains("- **Visual Traits:**"))
 
         // Verify relationship lines & external URLs are rendered
         assertTrue(markdown.contains("**Lyra Vance** — _Defected from_ (`CONFLICT`) → **Concordat of Ash**"))
         assertTrue(markdown.contains("https://example.org/wiki/lyra"))
         assertFalse(markdown.contains("_No character entries recorded yet._"))
+    }
+
+    @Test
+    fun extractVisualTraits_prioritizesDedicatedVisualTraitsFieldAndMergesExplicitPrefixes() {
+        val node = LoreNode(
+            id = "law_styled",
+            nodeType = NodeCategory.UNIVERSAL_LAW.name,
+            title = "Prismatic Gravity Rift",
+            traits = "Source: Wiki | Thermodynamic | Color: Iridescent violet arcs | Visual: Floating obsidian rings",
+            visualTraits = "Floating obsidian rings | Golden starlight dust | https://example.com/skip"
+        )
+
+        assertEquals(
+            listOf(
+                "Floating obsidian rings",
+                "Golden starlight dust",
+                "Iridescent violet arcs"
+            ),
+            WorldBibleExporter.extractVisualTraits(node)
+        )
+    }
+
+    @Test
+    fun exportWorldBibleJsonAndMarkdown_includeAllThreeSpeciesTiersWithAutoExpandingDex() {
+        val crossoverNodes = listOf(
+            LoreNode(
+                id = "sp_official",
+                nodeType = NodeCategory.SPECIES.name,
+                title = "Astral Wyrm",
+                summary = "Post-1025 auto-expanding official species.",
+                traits = "Telepathic",
+                visualTraits = "Starlight scales | Twin crescent horns",
+                speciesCode = "OFFICIAL:1026:Apex",
+                status = "Canon"
+            ),
+            LoreNode(
+                id = "sp_fusion",
+                nodeType = NodeCategory.SPECIES.name,
+                title = "Pyro-Psychic Chimera",
+                summary = "Dual-species crossover fusion.",
+                speciesCode = "FUSION:6/150",
+                status = "Canon"
+            ),
+            LoreNode(
+                id = "sp_fakemon",
+                nodeType = NodeCategory.SPECIES.name,
+                title = "Cinder-Moth Leviathan",
+                summary = "Original Fakemon species.",
+                speciesCode = "FAKEMON:F-001",
+                status = "Canon"
+            )
+        )
+
+        val json = WorldBibleExporter.exportWorldBibleJson(
+            worldName = "Crossover Atlas",
+            nodes = crossoverNodes,
+            links = emptyList(),
+            publishedAtMillis = 1764136800000L
+        )
+
+        assertTrue(json.contains("\"speciesCode\": \"OFFICIAL:1026:Apex\""))
+        assertTrue(json.contains("\"tier\": \"OFFICIAL\", \"dex\": 1026, \"form\": \"Apex\""))
+        assertTrue(json.contains("\"visualTraits\": [\"Starlight scales\", \"Twin crescent horns\"]"))
+
+        assertTrue(json.contains("\"speciesCode\": \"FUSION:6/150\""))
+        assertTrue(json.contains("\"tier\": \"FUSION\", \"headDex\": 6, \"bodyDex\": 150"))
+
+        assertTrue(json.contains("\"speciesCode\": \"FAKEMON:F-001\""))
+        assertTrue(json.contains("\"tier\": \"UNIQUE_FAKEMON\", \"code\": \"F-001\""))
+
+        val markdown = WorldBibleExporter.exportNotebookMarkdown(
+            worldName = "Crossover Atlas",
+            nodes = crossoverNodes,
+            links = emptyList(),
+            publishedAtMillis = 1764136800000L
+        )
+
+        assertTrue(markdown.contains("- **Species Classification:** #1026 (Apex) (`OFFICIAL:1026:Apex`)"))
+        assertTrue(markdown.contains("- **Visual Traits:** Starlight scales, Twin crescent horns"))
+        assertTrue(markdown.contains("- **Species Classification:** Fusion #006 / #150 (`FUSION:6/150`)"))
+        assertTrue(markdown.contains("- **Species Classification:** Fakemon F-001 (`FAKEMON:F-001`)"))
     }
 }

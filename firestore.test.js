@@ -404,5 +404,148 @@ test("Authenticated owner can update connecting line label (e.g., is mentor of) 
   );
 });
 
+test("LoreNode supports optional visualTraits and 3-tier speciesCode while keeping legacy documents valid", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const now = new Date();
+  const nodesCol = aliceDb.collection("users").doc(ALICE_UID).collection("nodes");
+
+  // 1. Legacy node without visualTraits or speciesCode still creates & updates cleanly
+  const legacyRef = nodesCol.doc("node_legacy_compat");
+  await assertSucceeds(
+    legacyRef.set({
+      userId: ALICE_UID,
+      worldName: "Aethelgard",
+      nodeType: "CHARACTER",
+      title: "Legacy Archivist",
+      subtitle: "Elder",
+      summary: "Created before visualTraits and speciesCode existed.",
+      eraTag: "First Age",
+      traits: "Patient",
+      status: "Canon",
+      canvasX: 100,
+      canvasY: 120,
+      colorHex: "#34D399",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Upgrading a legacy node to add visualTraits and speciesCode succeeds
+  await assertSucceeds(
+    legacyRef.update({
+      visualTraits: "Silver astrolabe cloak | Glowing amber eyes",
+      speciesCode: "OFFICIAL:1026:Apex",
+      updatedAt: new Date(),
+    })
+  );
+
+  // 2. Creating nodes with Fusion and UniqueFakemon species codes succeeds
+  await assertSucceeds(
+    nodesCol.doc("node_fusion_species").set({
+      userId: ALICE_UID,
+      worldName: "Crossover Atlas",
+      nodeType: "SPECIES",
+      title: "Sol-Lunar Chimera",
+      subtitle: "Dual Crossover Fusion",
+      summary: "A fusion of two apex creatures.",
+      eraTag: "All Eras",
+      traits: "Solar flare aura",
+      visualTraits: "Iridescent obsidian wings | Golden mane",
+      speciesCode: "FUSION:6/150",
+      status: "Canon",
+      canvasX: 200,
+      canvasY: 220,
+      colorHex: "#A3E635",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    nodesCol.doc("node_fakemon_species").set({
+      userId: ALICE_UID,
+      worldName: "Crossover Atlas",
+      nodeType: "SPECIES",
+      title: "Cinder-Moth Leviathan",
+      subtitle: "Original Fakemon",
+      summary: "Bioluminescent sky-lepidopteran.",
+      eraTag: "All Eras",
+      traits: "Copper-scale thermoregulation",
+      visualTraits: "Six glowing ember wings",
+      speciesCode: "FAKEMON:F-001",
+      status: "Canon",
+      canvasX: 260,
+      canvasY: 220,
+      colorHex: "#A3E635",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 3. Oversized visualTraits (>600 chars) or oversized speciesCode (>120 chars) or wrong type fail
+  await assertFails(
+    nodesCol.doc("node_bad_visual_size").set({
+      userId: ALICE_UID,
+      worldName: "Crossover Atlas",
+      nodeType: "SPECIES",
+      title: "Oversized Visual Traits",
+      subtitle: "",
+      summary: "",
+      eraTag: "",
+      traits: "",
+      visualTraits: "V".repeat(601),
+      speciesCode: "FAKEMON:F-002",
+      status: "Canon",
+      canvasX: 100,
+      canvasY: 100,
+      colorHex: "#A3E635",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertFails(
+    nodesCol.doc("node_bad_species_size").set({
+      userId: ALICE_UID,
+      worldName: "Crossover Atlas",
+      nodeType: "SPECIES",
+      title: "Oversized Species Code",
+      subtitle: "",
+      summary: "",
+      eraTag: "",
+      traits: "",
+      visualTraits: "Glowing eyes",
+      speciesCode: "S".repeat(121),
+      status: "Canon",
+      canvasX: 100,
+      canvasY: 100,
+      colorHex: "#A3E635",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertFails(
+    nodesCol.doc("node_bad_species_type").set({
+      userId: ALICE_UID,
+      worldName: "Crossover Atlas",
+      nodeType: "SPECIES",
+      title: "Wrong Species Type",
+      subtitle: "",
+      summary: "",
+      eraTag: "",
+      traits: "",
+      visualTraits: "Glowing eyes",
+      speciesCode: 1026,
+      status: "Canon",
+      canvasX: 100,
+      canvasY: 100,
+      colorHex: "#A3E635",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
 
 

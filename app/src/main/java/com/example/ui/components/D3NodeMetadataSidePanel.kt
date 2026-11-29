@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Verified
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.export.WorldBibleExporter
 import com.example.data.model.LinkCategory
 import com.example.data.model.LoreLink
 import com.example.data.model.LoreNode
@@ -132,6 +134,12 @@ fun D3NodeMetadataSidePanel(
 
     val totalConnections = outgoingConnections.size + incomingConnections.size
     val traitsList = remember(selectedNode.traits) { selectedNode.parsedTraitsList }
+    val visualTraitsList = remember(selectedNode.visualTraits, selectedNode.traits, selectedNode.nodeType) {
+        WorldBibleExporter.extractVisualTraits(selectedNode)
+    }
+    val speciesClassification = remember(selectedNode.speciesCode) {
+        selectedNode.parsedSpeciesClassification
+    }
 
     Surface(
         color = DeepTwilightSurface.copy(alpha = 0.98f),
@@ -277,6 +285,13 @@ fun D3NodeMetadataSidePanel(
                             text = "$totalConnections ${if (totalConnections == 1) "Link" else "Links"}",
                             tint = accent
                         )
+                        if (speciesClassification != null) {
+                            MetadataPillBadge(
+                                icon = Icons.Default.Pets,
+                                text = speciesClassification.displayBadge(),
+                                tint = ArcaneViolet
+                            )
+                        }
                     }
                 }
             }
@@ -448,6 +463,45 @@ fun D3NodeMetadataSidePanel(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = AstrolabeGold
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Dedicated Visual Traits (Appearance / PixelForge)
+                if (visualTraitsList.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (selectedNode.visualTraits.isNotBlank()) {
+                                "VISUAL TRAITS (APPEARANCE)"
+                            } else {
+                                "VISUAL TRAITS (DERIVED)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ConcordatEmerald,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.9.sp
+                        )
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("d3_side_panel_visual_traits_list"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            visualTraitsList.forEach { visualTrait ->
+                                Surface(
+                                    color = ConcordatEmerald.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, ConcordatEmerald.copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = visualTrait,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ParchmentWhite,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }

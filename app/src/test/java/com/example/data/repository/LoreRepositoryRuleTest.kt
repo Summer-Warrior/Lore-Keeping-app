@@ -337,6 +337,63 @@ class LoreRepositoryRuleTest : FirestoreEmulatorTestBase() {
         assertEquals(LinkCategory.KINSHIP.name, updated.relationType)
     }
 
+    @Test
+    fun createAndUpdateNodeWithVisualTraitsAndSpeciesClassification_succeeds() = runBlocking {
+        val aliceUid = signInTestUser(ALICE_EMAIL)
+        val repository = LoreRepository(firestore, auth)
+
+        val speciesNodeId = withTimeout(DEFAULT_TIMEOUT_MS) {
+            repository.createNode(
+                worldName = "Crossover Atlas",
+                nodeType = NodeCategory.SPECIES.name,
+                title = "Astral Wyrm",
+                subtitle = "Apex Celestial Drake",
+                summary = "Auto-expanding post-1025 species entry.",
+                eraTag = "Starlight Epoch",
+                traits = "Telepathic | Void-resistant",
+                status = "Canon",
+                canvasX = 200L,
+                canvasY = 260L,
+                colorHex = "#A3E635",
+                visualTraits = "Iridescent obsidian scales | Twin crescent horns",
+                speciesCode = "OFFICIAL:1026:Apex"
+            ).getOrThrow()
+        }
+
+        val createdList = withTimeout(FLOW_TIMEOUT_MS) {
+            repository.observeNodes(aliceUid).first { list -> list.any { it.id == speciesNodeId } }
+        }
+        val created = createdList.first { it.id == speciesNodeId }
+        assertEquals("Iridescent obsidian scales | Twin crescent horns", created.visualTraits)
+        assertEquals("OFFICIAL:1026:Apex", created.speciesCode)
+        assertEquals(
+            com.example.data.model.SpeciesClassification.Official(1026, "Apex"),
+            created.parsedSpeciesClassification
+        )
+
+        val updateRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+            repository.updateNode(
+                created.copy(
+                    visualTraits = "Iridescent obsidian scales | Radiant solar crest",
+                    speciesCode = "FUSION:1026/1500"
+                )
+            )
+        }
+        assertTrue(updateRes.isSuccess)
+
+        val updatedList = withTimeout(FLOW_TIMEOUT_MS) {
+            repository.observeNodes(aliceUid).first { list ->
+                list.any { it.id == speciesNodeId && it.speciesCode == "FUSION:1026/1500" }
+            }
+        }
+        val updated = updatedList.first { it.id == speciesNodeId }
+        assertEquals("Iridescent obsidian scales | Radiant solar crest", updated.visualTraits)
+        assertEquals(
+            com.example.data.model.SpeciesClassification.Fusion(1026, 1500),
+            updated.parsedSpeciesClassification
+        )
+    }
+
     private companion object {
         const val ALICE_EMAIL = "alice_lore@test.com"
         const val BOB_EMAIL = "bob_lore@test.com"

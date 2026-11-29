@@ -62,7 +62,7 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'userId', 'worldName', 'nodeType', 'title', 'subtitle',
-               'summary', 'eraTag', 'traits', 'status',
+               'summary', 'eraTag', 'traits', 'visualTraits', 'speciesCode', 'status',
                'canvasX', 'canvasY', 'colorHex', 'createdAt', 'updatedAt'
              ]) &&
              data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
@@ -74,6 +74,8 @@ service cloud.firestore {
              data.summary is string && data.summary.size() <= 2000 &&
              data.eraTag is string && data.eraTag.size() <= 60 &&
              data.traits is string && data.traits.size() <= 600 &&
+             (!('visualTraits' in data) || (data.visualTraits is string && data.visualTraits.size() <= 600)) &&
+             (!('speciesCode' in data) || (data.speciesCode is string && data.speciesCode.size() <= 120)) &&
              data.status is string && data.status.size() >= 1 && data.status.size() <= 60 &&
              data.canvasX is int && data.canvasX >= -10000 && data.canvasX <= 10000 &&
              data.canvasY is int && data.canvasY >= -10000 && data.canvasY <= 10000 &&
@@ -166,7 +168,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'worldName', 'nodeType', 'title', 'subtitle',
-                           'summary', 'eraTag', 'traits', 'status',
+                           'summary', 'eraTag', 'traits', 'visualTraits', 'speciesCode', 'status',
                            'canvasX', 'canvasY', 'colorHex', 'updatedAt'
                          ]);
 

@@ -1116,7 +1116,7 @@ fun LoreWeaverWorkspace(
                 showNodeDialog = false
                 editingNode = null
             },
-            onSaveNode = { nodeType, title, subtitle, summary, eraTag, traits, status, colorHex, connectToId, relLabel, relType ->
+            onSaveNode = { nodeType, title, subtitle, summary, eraTag, traits, visualTraits, speciesCode, status, colorHex, connectToId, relLabel, relType ->
                 val currentEditing = editingNode
                 if (currentEditing == null) {
                     viewModel.createLoreNode(
@@ -1130,7 +1130,9 @@ fun LoreWeaverWorkspace(
                         colorHex = colorHex,
                         connectToNodeId = connectToId,
                         relationLabel = relLabel,
-                        relationType = relType
+                        relationType = relType,
+                        visualTraits = visualTraits,
+                        speciesCode = speciesCode
                     )
                 } else {
                     viewModel.updateLoreNode(
@@ -1141,6 +1143,8 @@ fun LoreWeaverWorkspace(
                             summary = summary,
                             eraTag = eraTag,
                             traits = traits,
+                            visualTraits = visualTraits,
+                            speciesCode = speciesCode,
                             status = status,
                             colorHex = colorHex
                         )

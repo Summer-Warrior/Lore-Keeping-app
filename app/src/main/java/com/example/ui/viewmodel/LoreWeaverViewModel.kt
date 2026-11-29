@@ -391,7 +391,9 @@ class LoreWeaverViewModel(
         canvasY: Long = (140L..480L).random(),
         connectToNodeId: String? = null,
         relationLabel: String = "Connected to",
-        relationType: String = "LORE_BINDING"
+        relationType: String = "LORE_BINDING",
+        visualTraits: String = "",
+        speciesCode: String = ""
     ) {
         viewModelScope.launch {
             val category = NodeCategory.fromString(nodeType)
@@ -409,7 +411,9 @@ class LoreWeaverViewModel(
                 status = status,
                 canvasX = canvasX,
                 canvasY = canvasY,
-                colorHex = resolvedHex
+                colorHex = resolvedHex,
+                visualTraits = visualTraits,
+                speciesCode = speciesCode
             )
             result.onSuccess { newId ->
                 _selectedNodeId.value = newId

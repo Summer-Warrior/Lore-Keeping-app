@@ -79,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.export.WorldBibleExporter
 import com.example.data.model.LinkCategory
 import com.example.data.model.LoreLink
 import com.example.data.model.LoreNode
@@ -1274,6 +1275,13 @@ private fun LoreWikiArticleReader(
                         if (articleNode.subtitle.isNotBlank()) {
                             WikiInfoboxRow(label = "Title / Epithet", value = articleNode.subtitle)
                         }
+                        val articleSpecies = articleNode.parsedSpeciesClassification
+                        if (articleSpecies != null) {
+                            WikiInfoboxRow(
+                                label = "Species Tier",
+                                value = "${articleSpecies.displayBadge()} (${articleSpecies.serialize()})"
+                            )
+                        }
                         WikiInfoboxRow(
                             label = "Atlas Coordinates",
                             value = "X: ${articleNode.canvasX}, Y: ${articleNode.canvasY}"
@@ -1474,6 +1482,40 @@ private fun LoreWikiArticleReader(
                         title = "Canonical Attributes & Consistency Rules",
                         accentColor = AstrolabeGold
                     )
+                    val articleVisualTraits = remember(articleNode.visualTraits, articleNode.traits, articleNode.nodeType) {
+                        WorldBibleExporter.extractVisualTraits(articleNode)
+                    }
+                    if (articleVisualTraits.isNotEmpty()) {
+                        Text(
+                            text = "VISUAL TRAITS (APPEARANCE / PIXELFORGE)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ConcordatEmerald,
+                            fontWeight = FontWeight.Bold
+                        )
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("wiki_article_visual_traits"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            articleVisualTraits.forEach { visual ->
+                                Surface(
+                                    color = ConcordatEmerald.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, ConcordatEmerald.copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = visual,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ParchmentWhite,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = GlassBorderSubtle)
+                    }
                     val traitsList = articleNode.parsedTraitsList
                     if (traitsList.isEmpty()) {
                         Text(

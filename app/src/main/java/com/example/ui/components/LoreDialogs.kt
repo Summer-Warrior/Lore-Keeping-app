@@ -68,11 +68,17 @@ import com.example.ui.theme.ParchmentWhite
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.input.KeyboardType
+import com.example.data.model.SpeciesClassification
+import com.example.data.model.SpeciesTierType
 import com.example.data.model.UniversalScienceDomain
 import com.example.data.repository.ExternalSourceKind
 import com.example.data.repository.RealWorldSourceExtract
@@ -117,6 +123,8 @@ fun NodeEditorDialog(
         summary: String,
         eraTag: String,
         traits: String,
+        visualTraits: String,
+        speciesCode: String,
         status: String,
         colorHex: String,
         connectToNodeId: String?,
@@ -125,6 +133,9 @@ fun NodeEditorDialog(
     ) -> Unit
 ) {
     val initialCat = NodeCategory.fromString(initialNode?.nodeType ?: NodeCategory.CHARACTER.name)
+    val initialSpecies = remember(initialNode?.speciesCode) {
+        initialNode?.parsedSpeciesClassification
+    }
     var selectedCategory by remember { mutableStateOf(initialCat) }
     var selectedColorHex by remember {
         mutableStateOf(
@@ -136,7 +147,81 @@ fun NodeEditorDialog(
     var eraTag by remember { mutableStateOf(initialNode?.eraTag ?: "") }
     var status by remember { mutableStateOf(initialNode?.status ?: "Canon") }
     var traits by remember { mutableStateOf(initialNode?.traits ?: "") }
+    var visualTraits by remember { mutableStateOf(initialNode?.visualTraits ?: "") }
     var summary by remember { mutableStateOf(initialNode?.summary ?: "") }
+
+    var selectedSpeciesTier by remember { mutableStateOf<SpeciesTierType?>(initialSpecies?.tier) }
+    var officialDexText by remember {
+        mutableStateOf((initialSpecies as? SpeciesClassification.Official)?.dex?.toString() ?: "")
+    }
+    var officialFormText by remember {
+        mutableStateOf(
+            (initialSpecies as? SpeciesClassification.Official)?.normalizedForm
+                ?: SpeciesClassification.DEFAULT_FORM
+        )
+    }
+    var fusionHeadDexText by remember {
+        mutableStateOf((initialSpecies as? SpeciesClassification.Fusion)?.headDex?.toString() ?: "")
+    }
+    var fusionBodyDexText by remember {
+        mutableStateOf((initialSpecies as? SpeciesClassification.Fusion)?.bodyDex?.toString() ?: "")
+    }
+    var fakemonCodeText by remember {
+        mutableStateOf((initialSpecies as? SpeciesClassification.UniqueFakemon)?.normalizedCode ?: "")
+    }
+    var speciesSectionExpanded by remember {
+        mutableStateOf(
+            initialSpecies != null ||
+                initialCat == NodeCategory.SPECIES ||
+                initialCat == NodeCategory.CHARACTER
+        )
+    }
+
+    val nextSuggestedFakemonCode = remember(existingNodes) {
+        SpeciesClassification.nextUniqueFakemonCode(existingNodes.map { it.speciesCode })
+    }
+
+    val (resolvedSpecies, speciesValidationError) = remember(
+        selectedSpeciesTier,
+        officialDexText,
+        officialFormText,
+        fusionHeadDexText,
+        fusionBodyDexText,
+        fakemonCodeText
+    ) {
+        when (selectedSpeciesTier) {
+            null -> null to null
+            SpeciesTierType.OFFICIAL -> {
+                val dex = officialDexText.trim().toIntOrNull()
+                if (dex == null || dex <= 0) {
+                    null to "Enter a positive Dex # (1..N, auto-expanding with no cap)."
+                } else {
+                    SpeciesClassification.Official(
+                        dex = dex,
+                        form = officialFormText.trim().ifBlank { SpeciesClassification.DEFAULT_FORM }
+                    ) to null
+                }
+            }
+            SpeciesTierType.FUSION -> {
+                val head = fusionHeadDexText.trim().toIntOrNull()
+                val body = fusionBodyDexText.trim().toIntOrNull()
+                if (head == null || head <= 0 || body == null || body <= 0) {
+                    null to "Enter positive Head & Body Dex # (1..N, no upper cap)."
+                } else {
+                    SpeciesClassification.Fusion(headDex = head, bodyDex = body) to null
+                }
+            }
+            SpeciesTierType.UNIQUE_FAKEMON -> {
+                val normalized = SpeciesClassification.normalizeFakemonCode(fakemonCodeText)
+                if (normalized == null) {
+                    null to "Use Fakemon code format F-001+ (e.g., F-001, F-1042)."
+                } else {
+                    SpeciesClassification.UniqueFakemon(normalized) to null
+                }
+            }
+        }
+    }
+
     var realWorldQuery by remember { mutableStateOf("") }
     var supplementaryExcerpt by remember { mutableStateOf("") }
     var showExcerptFallback by remember { mutableStateOf(false) }
@@ -863,6 +948,271 @@ fun NodeEditorDialog(
                 )
 
                 OutlinedTextField(
+                    value = visualTraits,
+                    onValueChange = { visualTraits = it },
+                    label = { Text("Visual Traits (Appearance / PixelForge, Pipe-separated)") },
+                    placeholder = { Text("e.g., Silver astrolabe cloak | Glowing amber eyes | Iridescent wing scales") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("node_visual_traits_input")
+                )
+
+                // 3-Tier Species Crossover Classifier (Official 1..N, Fusion Head/Body, UniqueFakemon F-001+)
+                val showSpeciesCardExpanded = speciesSectionExpanded ||
+                    selectedCategory == NodeCategory.SPECIES ||
+                    selectedCategory == NodeCategory.CHARACTER ||
+                    selectedSpeciesTier != null
+
+                Surface(
+                    color = ElevatedCodexCard,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (speciesValidationError != null) {
+                            CrimsonRift
+                        } else if (resolvedSpecies != null) {
+                            ConcordatEmerald.copy(alpha = 0.7f)
+                        } else {
+                            ArcaneViolet.copy(alpha = 0.45f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("species_crossover_section")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { speciesSectionExpanded = !showSpeciesCardExpanded },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Pets,
+                                    contentDescription = null,
+                                    tint = ArcaneViolet,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "3-TIER SPECIES CROSSOVER",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ArcaneViolet,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = resolvedSpecies?.displayBadge()
+                                    ?: if (showSpeciesCardExpanded) "Optional" else "Tap to Set",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (resolvedSpecies != null) ConcordatEmerald else MutedStarlight,
+                                fontWeight = if (resolvedSpecies != null) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+
+                        if (showSpeciesCardExpanded) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = selectedSpeciesTier == null,
+                                    onClick = { selectedSpeciesTier = null },
+                                    label = { Text("None") },
+                                    modifier = Modifier.testTag("species_tier_none")
+                                )
+                                FilterChip(
+                                    selected = selectedSpeciesTier == SpeciesTierType.OFFICIAL,
+                                    onClick = { selectedSpeciesTier = SpeciesTierType.OFFICIAL },
+                                    label = { Text("Official (1..N)") },
+                                    modifier = Modifier.testTag("species_tier_official")
+                                )
+                                FilterChip(
+                                    selected = selectedSpeciesTier == SpeciesTierType.FUSION,
+                                    onClick = { selectedSpeciesTier = SpeciesTierType.FUSION },
+                                    label = { Text("Fusion") },
+                                    modifier = Modifier.testTag("species_tier_fusion")
+                                )
+                                FilterChip(
+                                    selected = selectedSpeciesTier == SpeciesTierType.UNIQUE_FAKEMON,
+                                    onClick = {
+                                        selectedSpeciesTier = SpeciesTierType.UNIQUE_FAKEMON
+                                        if (fakemonCodeText.isBlank()) {
+                                            fakemonCodeText = nextSuggestedFakemonCode
+                                        }
+                                    },
+                                    label = { Text("Fakemon (F-001+)") },
+                                    modifier = Modifier.testTag("species_tier_fakemon")
+                                )
+                            }
+
+                            when (selectedSpeciesTier) {
+                                null -> Unit
+
+                                SpeciesTierType.OFFICIAL -> {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = officialDexText,
+                                            onValueChange = { input ->
+                                                officialDexText = input.filter { it.isDigit() }
+                                            },
+                                            label = { Text("Dex # (1..N)") },
+                                            placeholder = { Text("e.g., 25, 1026") },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            modifier = Modifier
+                                                .weight(0.9f)
+                                                .testTag("species_official_dex_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = officialFormText,
+                                            onValueChange = { officialFormText = it },
+                                            label = { Text("Form") },
+                                            placeholder = { Text("Base, Mega, Regional") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .weight(1.1f)
+                                                .testTag("species_official_form_input")
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        listOf("Base", "Mega", "Regional", "Shiny", "Alpha").forEach { preset ->
+                                            Surface(
+                                                color = if (officialFormText.equals(preset, ignoreCase = true)) {
+                                                    ArcaneViolet.copy(alpha = 0.28f)
+                                                } else {
+                                                    DeepTwilightSurface
+                                                },
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (officialFormText.equals(preset, ignoreCase = true)) {
+                                                        ArcaneViolet
+                                                    } else {
+                                                        GlassBorderSubtle
+                                                    }
+                                                ),
+                                                modifier = Modifier.clickable { officialFormText = preset }
+                                            ) {
+                                                Text(
+                                                    text = preset,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = ParchmentWhite,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                SpeciesTierType.FUSION -> {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = fusionHeadDexText,
+                                            onValueChange = { input ->
+                                                fusionHeadDexText = input.filter { it.isDigit() }
+                                            },
+                                            label = { Text("Head Dex # (1..N)") },
+                                            placeholder = { Text("e.g., 6") },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("species_fusion_head_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = fusionBodyDexText,
+                                            onValueChange = { input ->
+                                                fusionBodyDexText = input.filter { it.isDigit() }
+                                            },
+                                            label = { Text("Body Dex # (1..N)") },
+                                            placeholder = { Text("e.g., 150") },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("species_fusion_body_input")
+                                        )
+                                    }
+                                }
+
+                                SpeciesTierType.UNIQUE_FAKEMON -> {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedTextField(
+                                            value = fakemonCodeText,
+                                            onValueChange = { fakemonCodeText = it.uppercase() },
+                                            label = { Text("Fakemon Code") },
+                                            placeholder = { Text("e.g., F-001") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("species_fakemon_code_input")
+                                        )
+                                        OutlinedButton(
+                                            onClick = { fakemonCodeText = nextSuggestedFakemonCode },
+                                            border = BorderStroke(1.dp, MeridianCyan.copy(alpha = 0.7f)),
+                                            modifier = Modifier.testTag("species_fakemon_autonext_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.AutoAwesome,
+                                                contentDescription = "Auto-generate next Fakemon code",
+                                                tint = MeridianCyan,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = nextSuggestedFakemonCode,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MeridianCyan,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (speciesValidationError != null) {
+                                Text(
+                                    text = speciesValidationError,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CrimsonRift
+                                )
+                            } else if (resolvedSpecies != null) {
+                                Text(
+                                    text = "Canonical Key: ${resolvedSpecies.serialize()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ConcordatEmerald
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
                     value = summary,
                     onValueChange = { summary = it },
                     label = { Text("Lore Summary & Backstory") },
@@ -1169,7 +1519,7 @@ fun NodeEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (title.isNotBlank()) {
+                    if (title.isNotBlank() && speciesValidationError == null) {
                         onSaveNode(
                             selectedCategory.name,
                             title,
@@ -1177,6 +1527,8 @@ fun NodeEditorDialog(
                             summary,
                             eraTag,
                             traits,
+                            visualTraits,
+                            resolvedSpecies?.serialize().orEmpty(),
                             status,
                             selectedColorHex,
                             connectToNodeId,
@@ -1185,7 +1537,7 @@ fun NodeEditorDialog(
                         )
                     }
                 },
-                enabled = title.isNotBlank(),
+                enabled = title.isNotBlank() && speciesValidationError == null,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = AstrolabeGold,
                     contentColor = ObsidianNight

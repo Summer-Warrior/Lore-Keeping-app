@@ -205,6 +205,8 @@ data class LoreNode(
     val summary: String = "",
     val eraTag: String = "",
     val traits: String = "",
+    val visualTraits: String = "",
+    val speciesCode: String = "",
     val status: String = "Canon",
     val canvasX: Long = 260L,
     val canvasY: Long = 220L,
@@ -220,6 +222,20 @@ data class LoreNode(
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
+    val parsedVisualTraitsList: List<String>
+        get() = visualTraits.split("|", ",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+    val parsedSpeciesClassification: SpeciesClassification?
+        get() = SpeciesClassification.parse(speciesCode)
+
+    private fun normalizedSpeciesCodeForStorage(): String {
+        val trimmed = speciesCode.trim()
+        if (trimmed.isEmpty()) return ""
+        return (SpeciesClassification.parse(trimmed)?.serialize() ?: trimmed).take(120)
+    }
+
     fun toFirestoreCreatePayload(ownerUid: String): Map<String, Any> {
         val validCategory = NodeCategory.fromString(nodeType)
         return mapOf(
@@ -231,6 +247,8 @@ data class LoreNode(
             "summary" to summary.trim().take(2000),
             "eraTag" to eraTag.trim().take(60),
             "traits" to traits.trim().take(600),
+            "visualTraits" to visualTraits.trim().take(600),
+            "speciesCode" to normalizedSpeciesCodeForStorage(),
             "status" to status.trim().ifBlank { "Canon" }.take(60),
             "canvasX" to canvasX.coerceIn(-9000L, 9000L),
             "canvasY" to canvasY.coerceIn(-9000L, 9000L),
@@ -250,6 +268,8 @@ data class LoreNode(
             "summary" to summary.trim().take(2000),
             "eraTag" to eraTag.trim().take(60),
             "traits" to traits.trim().take(600),
+            "visualTraits" to visualTraits.trim().take(600),
+            "speciesCode" to normalizedSpeciesCodeForStorage(),
             "status" to status.trim().ifBlank { "Canon" }.take(60),
             "canvasX" to canvasX.coerceIn(-9000L, 9000L),
             "canvasY" to canvasY.coerceIn(-9000L, 9000L),

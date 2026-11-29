@@ -108,6 +108,8 @@ class LoreRepository(
                     summary = o.optString("summary"),
                     eraTag = o.optString("eraTag"),
                     traits = o.optString("traits"),
+                    visualTraits = o.optString("visualTraits", ""),
+                    speciesCode = o.optString("speciesCode", ""),
                     status = o.optString("status", "Draft"),
                     canvasX = o.optLong("canvasX", 260L),
                     canvasY = o.optLong("canvasY", 220L),
@@ -150,6 +152,8 @@ class LoreRepository(
                     put("summary", n.summary)
                     put("eraTag", n.eraTag)
                     put("traits", n.traits)
+                    put("visualTraits", n.visualTraits)
+                    put("speciesCode", n.speciesCode)
                     put("status", n.status)
                     put("canvasX", n.canvasX)
                     put("canvasY", n.canvasY)
@@ -515,9 +519,14 @@ class LoreRepository(
         status: String,
         canvasX: Long,
         canvasY: Long,
-        colorHex: String
+        colorHex: String,
+        visualTraits: String = "",
+        speciesCode: String = ""
     ): Result<String> = runCatching {
         val uid = requireUserId()
+        val normalizedSpecies = speciesCode.trim().let { raw ->
+            if (raw.isEmpty()) "" else (com.example.data.model.SpeciesClassification.parse(raw)?.serialize() ?: raw).take(120)
+        }
         if (offlineMode) {
             val validCategory = NodeCategory.fromString(nodeType)
             val newId = "local_${UUID.randomUUID().toString().take(12)}"
@@ -531,6 +540,8 @@ class LoreRepository(
                 summary = summary.trim().take(2000),
                 eraTag = eraTag.trim().take(60),
                 traits = traits.trim().take(600),
+                visualTraits = visualTraits.trim().take(600),
+                speciesCode = normalizedSpecies,
                 status = status.trim().ifBlank { "Draft" }.take(60),
                 canvasX = canvasX.coerceIn(-9000L, 9000L),
                 canvasY = canvasY.coerceIn(-9000L, 9000L),
@@ -550,6 +561,8 @@ class LoreRepository(
             summary = summary,
             eraTag = eraTag,
             traits = traits,
+            visualTraits = visualTraits,
+            speciesCode = normalizedSpecies,
             status = status,
             canvasX = canvasX,
             canvasY = canvasY,

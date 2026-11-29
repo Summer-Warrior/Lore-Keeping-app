@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,7 +25,11 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Publish
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material3.Button
@@ -40,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,11 +55,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.export.AndroidSafWorldBibleFolderGateway
+import com.example.data.export.FolderPublishResult
 import com.example.data.export.WorldBibleExporter
+import com.example.data.export.WorldBibleFolderGateway
 import com.example.data.model.LoreLink
 import com.example.data.model.LoreNode
 import com.example.ui.theme.AstrolabeGold
@@ -67,6 +76,11 @@ import com.example.ui.theme.MeridianCyan
 import com.example.ui.theme.MutedStarlight
 import com.example.ui.theme.ObsidianNight
 import com.example.ui.theme.ParchmentWhite
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val PUBLISH_DIALOG_TAG = "PublishWorldBibleDialog"
 
 private enum class ExportFormatTab(
     val title: String,
@@ -78,13 +92,13 @@ private enum class ExportFormatTab(
         title = "world_bible.json",
         filename = WorldBibleExporter.JSON_FILENAME,
         mimeType = "application/json",
-        subtitle = "Read-only User Wiki Viewer / Nexus Master Hub schema v${WorldBibleExporter.SCHEMA_VERSION}"
+        subtitle = "Standardized schema v${WorldBibleExporter.SCHEMA_VERSION} for Nexus Master Hub & PixelForge"
     ),
     NOTEBOOK_MARKDOWN(
         title = "Notebook .md",
         filename = WorldBibleExporter.MARKDOWN_FILENAME,
         mimeType = "text/markdown",
-        subtitle = "Structured H1/H2/H3 Markdown for Google Docs & Gemini Notebook sync"
+        subtitle = "Structured H1/H2/H3 Markdown with visual traits for Gemini Notebook sync"
     )
 }
 
@@ -94,14 +108,23 @@ fun PublishWorldBibleDialog(
     nodes: List<LoreNode>,
     links: List<LoreLink>,
     onDismiss: () -> Unit,
-    onExportStatusMessage: (String) -> Unit = {}
+    onExportStatusMessage: (String) -> Unit = {},
+    customFolderGateway: WorldBibleFolderGateway? = null
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+
+    val androidSafGateway = remember(context) { AndroidSafWorldBibleFolderGateway(context) }
+    val folderGateway: WorldBibleFolderGateway = customFolderGateway ?: androidSafGateway
 
     var selectedTab by remember { mutableStateOf(ExportFormatTab.WORLD_BIBLE_JSON) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
     var isErrorNotice by remember { mutableStateOf(false) }
+    var mountedFolderLabel by remember(folderGateway) {
+        mutableStateOf(folderGateway.getMountedFolderLabel())
+    }
+    var isPublishingToFolder by remember { mutableStateOf(false) }
 
     val publishedAt = remember(worldName, nodes, links) { System.currentTimeMillis() }
     val jsonExport = remember(worldName, nodes, links, publishedAt) {
@@ -123,6 +146,56 @@ fun PublishWorldBibleDialog(
 
     val activeContent = if (selectedTab == ExportFormatTab.WORLD_BIBLE_JSON) jsonExport else markdownExport
 
+    fun executeFolderBundlePublish() {
+        if (isPublishingToFolder) return
+        isPublishingToFolder = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                folderGateway.publishWorldBibleBundle(
+                    jsonContent = jsonExport,
+                    markdownContent = markdownExport
+                )
+            }
+            isPublishingToFolder = false
+            mountedFolderLabel = folderGateway.getMountedFolderLabel()
+            when (result) {
+                is FolderPublishResult.Success -> {
+                    val files = result.writtenFiles.joinToString(" & ")
+                    val msg = "Published $files to ${result.folderLabel}."
+                    statusNotice = msg
+                    isErrorNotice = false
+                    onExportStatusMessage(msg)
+                }
+
+                is FolderPublishResult.Failure -> {
+                    Log.e(PUBLISH_DIALOG_TAG, "Folder publish failed: ${result.reason}")
+                    statusNotice = result.reason
+                    isErrorNotice = true
+                }
+            }
+        }
+    }
+
+    val mountExportFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            androidSafGateway.mountFolderUri(treeUri)
+                .onSuccess { label ->
+                    mountedFolderLabel = label
+                    val msg = "Mounted '$label'. Tap '1-Tap Publish Both' anytime to update both files."
+                    statusNotice = msg
+                    isErrorNotice = false
+                    onExportStatusMessage(msg)
+                }
+                .onFailure { err ->
+                    Log.e(PUBLISH_DIALOG_TAG, "Failed to mount SAF export folder", err)
+                    statusNotice = err.localizedMessage ?: "Failed to mount selected folder."
+                    isErrorNotice = true
+                }
+        }
+    }
+
     val saveJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -137,6 +210,7 @@ fun PublishWorldBibleDialog(
                 isErrorNotice = false
                 onExportStatusMessage(msg)
             }.onFailure { err ->
+                Log.e(PUBLISH_DIALOG_TAG, "Failed to save single JSON document", err)
                 statusNotice = "Failed to save JSON: ${err.localizedMessage ?: err.javaClass.simpleName}"
                 isErrorNotice = true
             }
@@ -157,6 +231,7 @@ fun PublishWorldBibleDialog(
                 isErrorNotice = false
                 onExportStatusMessage(msg)
             }.onFailure { err ->
+                Log.e(PUBLISH_DIALOG_TAG, "Failed to save single Markdown document", err)
                 statusNotice = "Failed to save Markdown: ${err.localizedMessage ?: err.javaClass.simpleName}"
                 isErrorNotice = true
             }
@@ -173,12 +248,13 @@ fun PublishWorldBibleDialog(
             border = BorderStroke(1.2.dp, AstrolabeGold.copy(alpha = 0.65f)),
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .padding(vertical = 18.dp)
+                .padding(vertical = 16.dp)
                 .testTag("publish_world_bible_dialog")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -224,7 +300,7 @@ fun PublishWorldBibleDialog(
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .testTag("publish_world_bible_close_button")
                     ) {
                         Icon(
@@ -232,6 +308,171 @@ fun PublishWorldBibleDialog(
                             contentDescription = "Close Publish World-Bible Dialog",
                             tint = MutedStarlight
                         )
+                    }
+                }
+
+                // 1-Tap Persisted Export Folder Card (MPV_Ecosystem/Exports/)
+                Surface(
+                    color = ElevatedCodexCard,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (mountedFolderLabel != null) {
+                            ConcordatEmerald.copy(alpha = 0.65f)
+                        } else {
+                            MeridianCyan.copy(alpha = 0.5f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("export_saf_folder_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (mountedFolderLabel != null) {
+                                        Icons.Default.FolderOpen
+                                    } else {
+                                        Icons.Default.CreateNewFolder
+                                    },
+                                    contentDescription = null,
+                                    tint = if (mountedFolderLabel != null) ConcordatEmerald else MeridianCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = if (mountedFolderLabel != null) {
+                                            "Mounted Folder: $mountedFolderLabel"
+                                        } else {
+                                            "1-Tap Ecosystem Folder Publish"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = ParchmentWhite,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (mountedFolderLabel != null) {
+                                            "Overwrites world_bible.json & MPV_01_LORE_AND_WIKI.md in one tap"
+                                        } else {
+                                            "Mount ${AndroidSafWorldBibleFolderGateway.RECOMMENDED_FOLDER_PATH} once for 1-tap bundle publishing"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MutedStarlight
+                                    )
+                                }
+                            }
+
+                            if (mountedFolderLabel != null) {
+                                IconButton(
+                                    onClick = {
+                                        folderGateway.clearMountedFolder()
+                                        mountedFolderLabel = null
+                                        statusNotice = "Unmounted export folder."
+                                        isErrorNotice = false
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("export_clear_folder_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LinkOff,
+                                        contentDescription = "Unmount Export Folder",
+                                        tint = MutedStarlight,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (mountedFolderLabel != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { executeFolderBundlePublish() },
+                                    enabled = !isPublishingToFolder,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ConcordatEmerald,
+                                        contentColor = ObsidianNight
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1.35f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("export_one_tap_publish_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Publish,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isPublishingToFolder) "Publishing…" else "1-Tap Publish Both",
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = { mountExportFolderLauncher.launch(null) },
+                                    enabled = !isPublishingToFolder,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, GlassBorderSubtle),
+                                    modifier = Modifier
+                                        .weight(0.85f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("export_change_folder_button")
+                                ) {
+                                    Text(
+                                        text = "Change",
+                                        color = ParchmentWhite,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { mountExportFolderLauncher.launch(null) },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MeridianCyan.copy(alpha = 0.75f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("export_mount_folder_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FolderOpen,
+                                    contentDescription = "Mount Export Folder",
+                                    tint = MeridianCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Mount Export Folder (${AndroidSafWorldBibleFolderGateway.RECOMMENDED_FOLDER_PATH})",
+                                    color = MeridianCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -252,6 +493,7 @@ fun PublishWorldBibleDialog(
                             ),
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     selectedTab = tab
@@ -299,7 +541,7 @@ fun PublishWorldBibleDialog(
                     border = BorderStroke(1.dp, GlassBorderSubtle),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 180.dp, max = 300.dp)
+                        .heightIn(min = 160.dp, max = 250.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -326,7 +568,9 @@ fun PublishWorldBibleDialog(
                         color = noticeColor.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, noticeColor.copy(alpha = 0.6f)),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("export_status_notice")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -334,7 +578,7 @@ fun PublishWorldBibleDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.CheckCircle,
+                                imageVector = if (isErrorNotice) Icons.Default.ErrorOutline else Icons.Default.CheckCircle,
                                 contentDescription = null,
                                 tint = noticeColor,
                                 modifier = Modifier.size(16.dp)
@@ -348,7 +592,7 @@ fun PublishWorldBibleDialog(
                     }
                 }
 
-                // 1-Tap Copy & Save File (SAF CreateDocument) Actions
+                // Single-File Copy & Save File (SAF CreateDocument) Actions
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
