@@ -10,15 +10,17 @@ plugins {
 }
 
 android {
-  namespace = "com.example"
+  namespace = "io.summerwarrior.loreweaver"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
+    // Kept as registered in app/google-services.json so processDebugGoogleServices stays green.
+    // Switch to "io.summerwarrior.loreweaver" once that package is added in Firebase Console.
     applicationId = "com.aistudio.loreweaver.vxpqmr"
     minSdk = 24
     targetSdk = 36
-    versionCode = 5
-    versionName = "5.0"
+    versionCode = 7
+    versionName = "7.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

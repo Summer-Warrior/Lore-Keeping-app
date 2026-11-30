@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0.0",
+  "ecosystemId": "summer-warrior-mpv",
+  "repoNumber": 4,
+  "id": "loreweaver",
+  "name": "LoreWeaver",
+  "repoName": "Lore-Keeping-app",
+  "role": "admin_canon_authoring",
+  "audience": "creator_admin",
+  "aiEnabled": true,
+  "aiStack": "OmniAiHub",
+  "platforms": ["android", "windows", "linux", "macos"],
+  "androidNamespace": "io.summerwarrior.loreweaver",
+  "androidPackageName": "io.summerwarrior.loreweaver",
+  "legacyAndroidPackageNames": [
+    "com.aistudio.loreweaver.vxpqmr",
+    "com.summerwarrior.lorekeeper"
+  ],
+  "deepLinkScheme": "loreweaver://open",
+  "handshake": {
+    "mode": "local-files-first",
+    "byosRootFolder": "MPV_Ecosystem",
+    "exportSubfolder": "Exports",
+    "publishes": [
+      "world_bible.json",
+      "MPV_01_LORE_AND_WIKI.md",
+      "media/"
+    ],
+    "worldBibleSchemaVersion": "1.0.0"
+  },
+  "companionTargets": {
+    "ios": {
+      "delivery": "local_pwa_reader",
+      "consumes": ["world_bible.json", "MPV_01_LORE_AND_WIKI.md"]
+    }
+  }
+}
